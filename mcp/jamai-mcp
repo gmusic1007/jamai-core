@@ -355,7 +355,10 @@ TOOLS = [
              "device": {"type": "string", "enum": ["cpu", "cuda"]},
              "four_stems": BOOL}, ["path"]), t_separate),
     ("jamai_lyrics", "LISTEN: the lyrics of a recording with faster-whisper, phrase by phrase and word by word, "
-     "with times and confidence (lp below -0.8 is doubtful). For a song: run it on voix.wav from "
+     "with times and confidence. The head of the result says when a pass is degenerate (a line in a loop, the "
+     "prompt, credits Whisper invents such as « Thank you. ») and how many lines are doubtful; each doubtful line "
+     "says why (unsure words, too short for its words, lp below -0.8, a repeat of an earlier line). Never keep a "
+     "pass marked degenerate as it is. For a song: run it on voix.wav from "
      "jamai_separate and again on the mix, with and without condition, with a prompt holding the title; keep "
      "a line only when the passes agree and mark the others [uncertain] with their time, never complete a "
      "line no pass hears. language fr for a French song; leave it empty for speech that mixes languages. "

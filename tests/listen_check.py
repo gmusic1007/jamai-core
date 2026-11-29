@@ -10,6 +10,7 @@
   listen_check.py sign    <file.abc> <token> <n>                the token (^D) is written n times
   listen_check.py same    <a.mid> <b.mid>                       both play the same pitches, in order
   listen_check.py bars    <file.abc> <n>                        the score has n bars
+  listen_check.py lyrics  loop|clean                            jamai-paroles flags a looping pass, not a clean one
 
 Exit 0 when the check holds, 1 when it does not, and say what was found either way.
 The fixture: 16 bars of 4/4 at 120 BPM (2 s a bar), E minor,
@@ -92,6 +93,27 @@ def main():
         n = len(re.findall(re.escape(sys.argv[3]) + r"(?![,'])", body))
         print("%s written %d times, expected %s" % (sys.argv[3], n, sys.argv[4]))
         return n == int(sys.argv[4])
+    if what == "lyrics":
+        import importlib.util
+        here = os.path.dirname(os.path.abspath(__file__))
+        spec = importlib.util.spec_from_file_location("paroles", os.path.join(here, "..", "listen", "jamai-paroles.py"))
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        seg = lambda t, a, text, p: {"start": a, "end": a + 2.5, "text": text, "avg_logprob": -0.15,
+                                     "no_speech_prob": 0.05,
+                                     "words": [{"w": x, "s": a + 0.5 * k, "e": a + 0.5 * k + 0.4, "p": p}
+                                               for k, x in enumerate(text.split())]}
+        lines = ["Levez-vous et aidez-nous", "A changer ce monde", "Change ce monde"]
+        if path == "loop":      # the end of « Monde immonde », mix with condition: very sure of itself
+            segs = [seg(0, 3 * i, lines[0] if i % 2 == 0 else lines[1 + i % 4 // 2], 0.95) for i in range(12)]
+            segs += [seg(0, 40 + 3 * i, "Thank you.", 0.5) for i in range(3)]
+        else:
+            segs = [seg(0, 3 * i, t, 0.95) for i, t in enumerate(["C'est facile à dire", "Que la vie est facile",
+                                                               "Mais regardez avec un autre oeil"] + lines)]
+        verdict, doutes = mod.examiner(segs, "Monde immonde")
+        print(verdict)
+        bad = any("DÉGÉNÉRÉE" in v for v in verdict)
+        return bad if path == "loop" else (not verdict and not any(doutes))
     if what == "bars":
         n = sum(1 for l in open(path, encoding="utf-8") if l.startswith("[V:1]"))
         print("%d bars, expected %s" % (n, sys.argv[3]))

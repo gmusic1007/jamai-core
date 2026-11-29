@@ -340,6 +340,8 @@ python3 "$LJ" make collide "$T/collide.mid" > /dev/null
 jamai-grille.py "$T/collide.mid" --bpm 120 --grille "4/4 · croche" --abc "$T/collide.abc" --brut > "$T/collide.out" 2>&1
 abc2midi "$T/collide.abc" -o "$T/collide-back.mid" > /dev/null 2>&1
 check "two attacks in one unit keep the louder and push nothing: 4 bars, 32 notes" bash -c "python3 '$LJ' bars '$T/collide.abc' 4 && python3 '$LJ' same '$T/harm.mid' '$T/collide-back.mid' && grep -q '32/64 attaques' '$T/collide.out'"
+check "jamai-paroles marks a looping pass at the head of its result" python3 "$LJ" lyrics loop
+check "jamai-paroles marks nothing on a clean pass" python3 "$LJ" lyrics clean
 check "listen-setup --dry-run names its three steps and installs nothing" bash -c "JAMAI_LISTEN_VENV='$T/listen-venv' jamai listen-setup --dry-run | grep -q 'nothing done' && test ! -e '$T/listen-venv'"
 check "doctor reports the optional listening libraries" grep -q 'listen+' "$T/doctor.log"
 if python3 -c 'import faster_whisper' 2>/dev/null; then
