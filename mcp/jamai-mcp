@@ -140,8 +140,9 @@ def t_separate(a):
 def t_melody(a):
     args = py("listen/jamai-melodie.py") + [str(a["path"])]
     for key, flag in (("method", "--methode"), ("mid_out", "--mid"), ("json_out", "--json"),
-                      ("fmin", "--fmin"), ("fmax", "--fmax")):
-        if a.get(key):
+                      ("fmin", "--fmin"), ("fmax", "--fmax"), ("start", "--debut"), ("end", "--fin"),
+                      ("glide", "--glisse")):
+        if a.get(key) is not None and a.get(key) != "":
             args += [flag, str(a[key])]
     if a.get("one_voice"):
         args.append("--une-voix")
@@ -375,14 +376,23 @@ TOOLS = [
      "basic-pitch (default) or pyin, and with mid_out a MIDI file ready for jamai_grid. Give it voix.wav from "
      "jamai_separate. Measured on a line with known notes: basic-pitch 0.70 onset F1 and 0.99 pitch, pyin 0.64 "
      "and 0.90; the same line under a guitar 0.12, and separated first by jamai_separate 0.44. It warns when the "
-     "track holds more than one note at a time. Needs `jamai listen-setup` once.",
+     "track holds more than one note at a time, and when the line jumps more than an octave from one note to the "
+     "next (two singers in one line: separate them with fmin and fmax). A short note a semitone under the next "
+     "one is a sung glide and is merged into it. Needs `jamai listen-setup` once.",
      schema({"path": dict(STR, description="A separated voice or solo line."),
              "method": {"type": "string", "enum": ["basic-pitch", "pyin"]},
              "mid_out": dict(STR, description="Write the line as MIDI here."),
              "json_out": dict(STR, description="Write the notes as JSON here."),
              "one_voice": dict(BOOL, description="Keep one note at a time, the loudest: what jamai_grid expects, "
                                "at the cost of onsets (0.55 instead of 0.70 on the solo line)."),
-             "fmin": {"type": "number"}, "fmax": {"type": "number"}}, ["path"]), t_melody),
+             "fmin": {"type": "number", "description": "Lowest pitch sought, Hz (default 80), for both methods. "
+                      "With fmax, the way to keep one of two voices: 280 for a voice from about D4 up."},
+             "fmax": {"type": "number", "description": "Highest pitch sought, Hz (default 1000)."},
+             "start": {"type": "number", "description": "Only from this time (s): the outro, or the singing "
+                       "without the notes before it. Times stay those of the recording."},
+             "end": {"type": "number", "description": "Only up to this time (s)."},
+             "glide": {"type": "number", "description": "Merge a note shorter than this (s, default 0.22) a "
+                       "semitone under the next one into it; 0 keeps every note."}}, ["path"]), t_melody),
     ("jamai_tab", "Draw a six-line guitar tablature (PNG) from one voice of an ABC file.",
      schema({"abc_path": STR, "voice": dict(INT, description="Voice number, default 1."),
              "out": dict(STR, description="Output PNG path.")}, ["abc_path"]), t_tab),

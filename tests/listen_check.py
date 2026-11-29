@@ -11,6 +11,7 @@
   listen_check.py same    <a.mid> <b.mid>                       both play the same pitches, in order
   listen_check.py bars    <file.abc> <n>                        the score has n bars
   listen_check.py lyrics  loop|clean                            jamai-paroles flags a looping pass, not a clean one
+  listen_check.py melody                                        jamai-melodie merges glides and names octave jumps
 
 Exit 0 when the check holds, 1 when it does not, and say what was found either way.
 The fixture: 16 bars of 4/4 at 120 BPM (2 s a bar), E minor,
@@ -83,7 +84,7 @@ def pitches(path):
 
 
 def main():
-    what, path = sys.argv[1], sys.argv[2]
+    what, path = sys.argv[1], (sys.argv[2] if len(sys.argv) > 2 else None)
     if what == "make":
         write_midi(sys.argv[3], CASES[path])
         print("%d notes in %s" % (len(CASES[path]), sys.argv[3]))
@@ -93,6 +94,21 @@ def main():
         n = len(re.findall(re.escape(sys.argv[3]) + r"(?![,'])", body))
         print("%s written %d times, expected %s" % (sys.argv[3], n, sys.argv[4]))
         return n == int(sys.argv[4])
+    if what == "melody":
+        import importlib.util
+        here = os.path.dirname(os.path.abspath(__file__))
+        spec = importlib.util.spec_from_file_location("melodie", os.path.join(here, "..", "listen", "jamai-melodie.py"))
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        # 58.55 s on « Monde immonde »: A#4 for 0.15 s, then B4. Then a leap of two octaves.
+        notes = [{"s": 58.55, "e": 58.70, "midi": 70, "force": 0.5}, {"s": 58.70, "e": 59.40, "midi": 71, "force": 0.7},
+                 {"s": 59.50, "e": 60.00, "midi": 69, "force": 0.6}, {"s": 60.10, "e": 60.60, "midi": 51, "force": 0.6},
+                 {"s": 60.70, "e": 61.00, "midi": 66, "force": 0.6}, {"s": 61.00, "e": 61.80, "midi": 67, "force": 0.6}]
+        out, n = mod.fondre_glisses([dict(x) for x in notes])
+        jumps = mod.sauts(out)
+        print("%d notes, %d glides merged, B4 starts at %.2f s, %d octave jumps" % (len(out), n, out[0]["s"], len(jumps)))
+        # F#4 lasts 0.30 s, longer than a glide: it stays
+        return n == 1 and out[0]["midi"] == 71 and out[0]["s"] == 58.55 and len(out) == 5 and len(jumps) == 2
     if what == "lyrics":
         import importlib.util
         here = os.path.dirname(os.path.abspath(__file__))
