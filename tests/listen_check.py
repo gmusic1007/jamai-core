@@ -9,6 +9,7 @@
   listen_check.py make    <case> <out.mid>                      write a MIDI line whose notes are known
   listen_check.py sign    <file.abc> <token> <n>                the token (^D) is written n times
   listen_check.py same    <a.mid> <b.mid>                       both play the same pitches, in order
+  listen_check.py bars    <file.abc> <n>                        the score has n bars
 
 Exit 0 when the check holds, 1 when it does not, and say what was found either way.
 The fixture: 16 bars of 4/4 at 120 BPM (2 s a bar), E minor,
@@ -42,14 +43,20 @@ CASES = {
     "tie": [71, 62, 66, 62, 71, 62, 66, 62, 70, 73, 66, 73, 69, 62, 66, 71,
             67, 71, 62, 71, 69, 73, 64, 73, 70, 73, 66, 73, 69, 66, 62, 71],
 }
+# Four bars of eighths, and a soft short note 50 ms after each of the 32: 32 collisions in a
+# grid of 0.25 s. Each one used to push the rest of the score by an eighth: 8 bars instead of 4.
+REGULAR = [(i * 0.25, 0.25, m, 90) for i, m in enumerate(CASES["harm"])]
+CASES["collide"] = sorted(REGULAR + [(t + 0.05, 0.06, 76, 40) for t, _, _, _ in REGULAR])
 
 
-def write_midi(path, pitches, step=0.25, vel=90):
-    """A format-0 MIDI file at 120 BPM, one note every `step` seconds, each held for `step`."""
+def write_midi(path, notes):
+    """A format-0 MIDI file at 120 BPM. `notes`: MIDI numbers, one every 0.25 s held 0.25 s, or
+    (start s, duration s, midi, velocity)."""
     div, ev = 480, []
     tick = lambda s: int(round(s * 2 * div))          # 120 BPM: two quarters a second
-    for i, m in enumerate(pitches):
-        ev += [(tick(i * step), 0x90, m, vel), (tick((i + 1) * step) - 1, 0x80, m, 0)]
+    for i, n in enumerate(notes):
+        t, d, m, vel = n if isinstance(n, tuple) else (i * 0.25, 0.25, n, 90)
+        ev += [(tick(t), 0x90, m, vel), (tick(t + d) - 1, 0x80, m, 0)]
     ev.sort(key=lambda e: (e[0], e[1] == 0x90))
     data, last = b"\x00\xff\x51\x03\x07\xa1\x20", 0
     for t, st, m, v in ev:
@@ -85,6 +92,10 @@ def main():
         n = len(re.findall(re.escape(sys.argv[3]) + r"(?![,'])", body))
         print("%s written %d times, expected %s" % (sys.argv[3], n, sys.argv[4]))
         return n == int(sys.argv[4])
+    if what == "bars":
+        n = sum(1 for l in open(path, encoding="utf-8") if l.startswith("[V:1]"))
+        print("%d bars, expected %s" % (n, sys.argv[3]))
+        return n == int(sys.argv[3])
     if what == "same":
         a, b = pitches(path), pitches(sys.argv[3])
         print("%d and %d notes, %d pitches differ" % (len(a), len(b), sum(x != y for x, y in zip(a, b))))

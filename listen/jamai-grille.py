@@ -121,7 +121,7 @@ def relever_midi(chemin):
             # PIÈGE 7 : la colonne « temps » est en NOIRES, pas en secondes.
             notes.append({'deb': float(p[1]) * 60.0 / tempo,
                           'duree': float(p[2]) * 60.0 / tempo,
-                          'midi': float(p[4])})
+                          'midi': float(p[4]), 'force': int(p[7]) / 127})
     return notes
 
 
@@ -465,18 +465,42 @@ def recaler(notes, gammes, ton):
     return n2, bouge, raison
 
 
+def une_par_unite(notes, U, t0, lev):
+    """Une attaque par unité de grille. Rend (notes gardées, positions, collisions).
+
+    Payé sur les deux prises de la 0.5.0 : quand deux attaques tombaient dans
+    la même unité, l'écart vers la suivante valait 0, le test `if lim` le
+    lisait comme « pas de suivante », et la première note gardait sa durée
+    entière. La partition s'écrivant en additionnant les durées, toute la
+    suite était repoussée d'autant : 60 collisions et 81 mesures pour 73 sur
+    « Monde immonde », 188 collisions et 139 mesures pour 114 sur « Hotel
+    California ». Dans une collision on garde la note la plus forte (la
+    vélocité du MIDI), à force égale la plus longue."""
+    garde, pos, coll = [], [], 0
+    for n in notes:
+        p = round((n['deb'] - t0) / U) + lev
+        if pos and p == pos[-1]:
+            coll += 1
+            g = garde[-1]
+            if (n.get('force', 0), n['duree']) > (g.get('force', 0), g['duree']):
+                garde[-1] = n
+            continue
+        garde.append(n); pos.append(p)
+    return garde, pos, coll
+
+
 def ecrire_abc(notes, grille, lev, degres, tonalite, titre, tempo_bpm):
     par_mes = grille['par_mesure']
     U = grille['unite']
     ternaire = grille['mesure'] in ('6/8', '12/8', '9/8')
     t0 = notes[0]['deb']
+    gardees, places, coll = une_par_unite(notes, U, t0, lev)
     ev = []
-    for i, n in enumerate(notes):
-        pos = round((n['deb'] - t0) / U) + lev
-        lim = (round((notes[i + 1]['deb'] - t0) / U) + lev - pos) if i + 1 < len(notes) else None
+    for i, (n, pos) in enumerate(zip(gardees, places)):
+        lim = places[i + 1] - pos if i + 1 < len(places) else None
         d = max(1, round(n['duree'] / U))
-        ev.append((pos, n['midi'], max(1, min(d, lim)) if lim else d))
-    total = ((ev[-1][0] + ev[-1][2]) // par_mes + 1) * par_mes
+        ev.append((pos, n['midi'], max(1, min(d, lim)) if lim is not None else d))
+    total = -(-(ev[-1][0] + ev[-1][2]) // par_mes) * par_mes
 
     plat, cur, eid = [], 0, 0
     for pos, m, d in ev:
@@ -560,7 +584,12 @@ def ecrire_abc(notes, grille, lev, degres, tonalite, titre, tempo_bpm):
         # PIÈGE 1 : une LIGNE VIDE termine le morceau. MIDI valide, zéro note,
         # zéro avertissement. On sépare par un pour-cent, jamais par du vide.
         L.append("%")
-    return '\n'.join(L) + '\n', len(mesures)
+    # Le compte qui doit tomber juste : la durée jouée divisée par la longueur
+    # d'une mesure, plus la levée et la dernière mesure complétée.
+    fin = max(n['deb'] + n['duree'] for n in notes)
+    attendu = -(-(lev + round((fin - t0) / U)) // par_mes)
+    return '\n'.join(L) + '\n', len(mesures), {'collisions': coll, 'ecrites': len(gardees),
+                                               'attendues': attendu, 'duree': fin - t0}
 
 
 # ────────────────────────────────────────────────────────────────────── rapport
@@ -649,13 +678,19 @@ def main():
                       % (ton, bouge, len(notes), alerte))
             if raison:
                 print(f"\n  {raison}")
-            texte, n = ecrire_abc(jouees, retenue, lev, degres, ton, a.titre, 60 / p_ret)
+            texte, n, bilan = ecrire_abc(jouees, retenue, lev, degres, ton, a.titre, 60 / p_ret)
         except ValueError as e:
             sys.exit(f"\n  ✗ REFUS D'ÉCRIRE : {e}\n"
                      "    Une valeur non notable serait gravée à trois points sans\n"
                      "    qu'aucune erreur ne s'affiche. Change de grille.")
         open(a.abc, 'w').write(texte)
-        print(f"\n  → {a.abc} · {n} mesures")
+        if bilan['collisions']:
+            print(f"\n  {bilan['collisions']}/{len(jouees)} attaques tombent dans l'unité d'une autre"
+                  f" ({retenue['unite']:.3f} s) : la plus forte est gardée, {bilan['ecrites']} notes écrites")
+        print(f"\n  → {a.abc} · {n} mesures pour {bilan['duree']:.1f} s jouées,"
+              f" ≈ {bilan['attendues']} attendues")
+        if abs(n - bilan['attendues']) > 1:
+            print(f"  ⚠ {n} mesures écrites pour ≈ {bilan['attendues']} : la partition dérive, ne la livre pas")
         print("    Regarde l'image avant de livrer : abcm2ps -g -O s.svg puis rsvg-convert.")
 
 
