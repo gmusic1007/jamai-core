@@ -91,7 +91,8 @@ def t_measure(a):
 def t_chords_audio(a):
     args = py("listen/jamai-chords-audio.py") + [str(a["path"])]
     for key, flag in (("beats_path", "--temps"), ("window", "--fenetre"), ("beats_per_bar", "--temps-par-mesure"),
-                      ("smoothing", "--lissage"), ("start", "--debut"), ("end", "--fin")):
+                      ("smoothing", "--lissage"), ("start", "--debut"), ("end", "--fin"),
+                      ("first_bar", "--premiere-barre")):
         if a.get(key) is not None:
             args += [flag, str(a[key])]
     if a.get("per_beat"):
@@ -104,7 +105,8 @@ def t_chords_audio(a):
 def t_grid(a):
     args = py("listen/jamai-grille.py") + [str(a["path"])]
     for key, flag in (("key", "--tonalite"), ("grid", "--grille"), ("pickup", "--levee"), ("abc_out", "--abc"),
-                      ("title", "--titre"), ("bpm", "--bpm")):
+                      ("title", "--titre"), ("bpm", "--bpm"), ("beats_path", "--temps"),
+                      ("first_bar", "--premiere-barre"), ("chords_path", "--accords")):
         if a.get(key) is not None:
             args += [flag, str(a[key])]
     if a.get("json"):
@@ -319,6 +321,8 @@ TOOLS = [
              "beats_per_bar": dict(INT, description="Default 4; 3 for a waltz."),
              "smoothing": {"type": "number", "description": "Cost of a chord change. Default 0.2; 0 = each beat alone."},
              "start": {"type": "number"}, "end": {"type": "number"},
+             "first_bar": {"type": "number", "description": "Impose bar 1 at the beat nearest this time (s); "
+                           "the bars before it are the introduction."},
              "per_beat": dict(BOOL, description="Also one line per beat."),
              "json": dict(BOOL, description="Everything as JSON.")}, ["path"]), t_chords_audio),
     ("jamai_grid", "LISTEN, step 4, BEFORE writing a score: measure which bar grid (4/4, 6/8, 3/4…) a melody "
@@ -331,6 +335,12 @@ TOOLS = [
              "grid": dict(STR, description="Impose the grid: « 4/4 · croche », « 6/8 · croche »…"),
              "pickup": dict(INT, description="Impose the pickup, in grid units."),
              "bpm": {"type": "number", "description": "Impose the pulse: the tempo from jamai_measure."},
+             "beats_path": dict(STR, description="Beats JSON from jamai_measure beats_out: each onset is placed on "
+                                "the beats heard. Better than bpm on a live take."),
+             "first_bar": {"type": "number", "description": "Impose where bar 1 falls (s), e.g. first_bar_s of "
+                           "jamai_chords_audio. Without it, the tool says when it cannot tell beat 1."},
+             "chords_path": dict(STR, description="JSON of jamai_chords_audio: its first bar, and its chord changes "
+                                 "to break a tie between two grids (4/4 and 3/4)."),
              "abc_out": dict(STR, description="Write the ABC score here."),
              "title": STR, "json": BOOL}, ["path"]), t_grid),
     ("jamai_separate", "LISTEN, step 0 for a song: separate the voice from the accompaniment with Demucs, "

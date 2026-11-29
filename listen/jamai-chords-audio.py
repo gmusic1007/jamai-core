@@ -13,6 +13,8 @@ tirer, seulement une estimation — et le devoir de dire à quel point elle est 
     --temps-par-mesure <n> la grille se compte en n temps (défaut 4 ; 3 pour une valse)
     --lissage <p>          prix d'un changement d'accord (défaut 0,2 ; 0 = chaque temps seul)
     --par-temps            une ligne par temps, en plus des accords et de la grille
+    --premiere-barre <s>   impose la barre de la mesure 1 au temps le plus proche de cet instant :
+                           les mesures d'avant sont l'introduction, comptées en arrière depuis elle
     --json                 tout en JSON
 
 Méthode (numpy seulement, lib/jamai_audio.py) : pour chaque temps, un spectre fin (1,35 Hz par
@@ -63,7 +65,7 @@ def segments_from_beats(beats, start, end):
     return list(zip(b, b[1:] + [min(end, b[-1] + (b[-1] - b[-2] if len(b) > 1 else 0.5))]))
 
 
-def bar_lines(per, n, irregular=2.0):
+def bar_lines(per, n, irregular=2.0, first=None):
     """Where the bar lines fall: a segmentation of the beats into bars of n beats, with an
     occasional bar of n−1 or n+1 when the harmony asks for it.
 
@@ -71,7 +73,19 @@ def bar_lines(per, n, irregular=2.0):
     before the chorus, and a global phase puts every chord change of the next section on beat
     3. Dynamic programming over the beats: each bar costs the chord changes inside it, an
     irregular bar costs `irregular` more, the first bar may be a pickup of any length.
+
+    `first`: the index of the beat where bar 1 is imposed (--premiere-barre). The beats before
+    it are counted back from it in bars of n, the first of them a pickup; the segmentation
+    starts there. On « Monde immonde » the tool put bar 1 at 1.62 s, after a pickup of 3 beats,
+    and cut the introduction in the middle of a bar; the reference starts bar 1 at 10.1 s.
     Returns the indices of the beats that start a bar."""
+    if first is not None and 0 < first < len(per):
+        intro = sorted({0} | set(range(first - n, 0, -n)))
+        return intro + [first + k for k in _bar_lines(per[first:], n, irregular, pickup=False)]
+    return _bar_lines(per, n, irregular, pickup=True)
+
+
+def _bar_lines(per, n, irregular, pickup):
     m = len(per)
     if m == 0:
         return []
@@ -90,7 +104,7 @@ def bar_lines(per, n, irregular=2.0):
             j = i - L
             if j < 0:
                 break
-            if j == 0:
+            if j == 0 and pickup:
                 c = inside(0, i) if L <= n else INF          # a pickup, never longer than a bar
             elif L == n:
                 c = cost[j] + inside(j, i)
@@ -108,12 +122,16 @@ def bar_lines(per, n, irregular=2.0):
     return sorted(starts)
 
 
-def bar_cells(per, starts):
+def bar_cells(per, starts, first=None):
     """One cell per bar, each half of the bar named by the chord that holds most of its beats.
     A cell shows one chord, or two when the halves differ: that is how a musician writes a
-    grid, and it hides the passing beats the smoothing kept."""
+    grid, and it hides the passing beats the smoothing kept.
+
+    Each cell carries its bar number: 1 for the bar that starts at the beat `first` (or the
+    first full bar), 0 and below for the bars before it."""
     cells = []
-    for a, b in zip(starts, starts[1:] + [len(per)]):
+    one = starts.index(first) if first in starts else 0
+    for k, (a, b) in enumerate(zip(starts, starts[1:] + [len(per)])):
         bar = per[a:b]
         h = max(1, (len(bar) + 1) // 2)
         cell = []
@@ -123,7 +141,7 @@ def bar_cells(per, starts):
                 top = names.most_common(1)[0][0]
                 if not cell or cell[-1] != top:
                     cell.append(top)
-        cells.append({"t": bar[0]["t"], "beats": len(bar), "cell": cell})
+        cells.append({"bar": k - one + 1, "t": bar[0]["t"], "beats": len(bar), "cell": cell})
     return cells
 
 
@@ -137,6 +155,7 @@ def main():
     ap.add_argument("--debut", type=float, default=0.0)
     ap.add_argument("--fin", type=float, default=1e9)
     ap.add_argument("--par-temps", action="store_true")
+    ap.add_argument("--premiere-barre", type=float)
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args()
 
@@ -198,12 +217,17 @@ def main():
         c["bass"] = c.pop("basses").most_common(1)[0][0]
 
     # grille
-    grid, counts = [], []
+    grid, counts, first = [], [], None
     if unit == "temps":
         n = max(1, a.temps_par_mesure)
-        starts = bar_lines(per, n)
-        grid = bar_cells(per, starts)
+        if a.premiere_barre is not None:
+            first = min(range(len(per)), key=lambda k: abs(per[k]["t"] - a.premiere_barre))
+        starts = bar_lines(per, n, first=first)
+        if first is None:
+            first = starts[1] if len(starts) > 1 and starts[1] - starts[0] < n else starts[0]
+        grid = bar_cells(per, starts, first)
         counts = [i for i, g in enumerate(grid) if g["beats"] != n and i > 0]
+    first_bar = next((g["t"] for g in grid if g["bar"] == 1), None)
 
     # tonalité
     B = sum(bs / (bs.sum() or 1) for bs, tr in chroma)
@@ -218,7 +242,8 @@ def main():
                           "tempo_bpm": round(bpm, 2) if bpm else None, "smoothing": a.lissage,
                           "chords": chords, "beats_per_bar": a.temps_par_mesure if grid else None,
                           "pickup_beats": grid[0]["beats"] if grid and grid[0]["beats"] < a.temps_par_mesure else 0,
-                          "irregular_bars": [i + 1 for i in counts],
+                          "first_bar_s": first_bar, "first_bar_imposed": a.premiere_barre is not None,
+                          "irregular_bars": [grid[i]["bar"] for i in counts],
                           "grid": grid, "per_unit": per if a.par_temps else None,
                           "key_krumhansl": [[n, round(r, 3)] for r, n, *_ in krum[:4]],
                           "key_from_chords": [[n, round(s, 3)] for s, n in by_chords[:4]],
@@ -247,14 +272,20 @@ def main():
     if grid:
         n = a.temps_par_mesure
         print(f"\n## grille — {n} temps par mesure, la barre là où les mesures changent le moins d'accord")
-        if grid and grid[0]["beats"] < n:
-            print(f"   levée de {grid[0]['beats']} temps, puis la première barre à {grid[1]['t']:.2f} s" if len(grid) > 1 else "")
+        intro = [g for g in grid if g["bar"] < 1]
+        if a.premiere_barre is not None:
+            print(f"   première barre imposée : m.1 à {first_bar:.2f} s (demandée à {a.premiere_barre:.2f} s),"
+                  f" {len(intro)} mesure(s) d'introduction avant elle")
+        elif intro:
+            print(f"   levée de {grid[0]['beats']} temps, puis la première barre à {first_bar:.2f} s")
         if counts:
             print("   mesures irrégulières (un temps de plus ou de moins, à vérifier à l'oreille) : "
-                  + ", ".join(f"m.{i + 1} ({grid[i]['beats']} temps)" for i in counts))
-        for k in range(0, len(grid), 4):
-            line = grid[k:k + 4]
-            print(f"  {line[0]['t']:6.1f}s  m.{k + 1:<3d} |"
+                  + ", ".join(f"m.{grid[i]['bar']} ({grid[i]['beats']} temps)" for i in counts))
+        rows = ([intro] if intro else []) + [[g for g in grid if g["bar"] >= 1][k:k + 4]
+                                             for k in range(0, len(grid) - len(intro), 4)]
+        for line in rows:
+            name = "intro" if line[0]["bar"] < 1 else "m.%d" % line[0]["bar"]
+            print(f"  {line[0]['t']:6.1f}s  {name:<5} |"
                   + "|".join(f" {' '.join(g['cell']) or '—':<9}" + ("*" if g["beats"] != n else " ") for g in line) + "|")
     print("\n## tonalité")
     print("   Krumhansl (basse + aigu) : " + " · ".join(f"{n} {r:+.3f}" for r, n, *_ in krum[:3]))
