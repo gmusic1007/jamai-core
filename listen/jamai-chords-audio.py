@@ -23,7 +23,9 @@ basse qui vote pour la fondamentale, puis un chemin de Viterbi qui fait payer ch
 changement. La grille place les barres là où les mesures changent le moins d'accord à
 l'intérieur, et permet une mesure d'un temps de plus ou de moins quand l'harmonie le demande :
 une prise live ne garde pas la même phase pendant deux minutes. La tonalité se tranche deux
-fois : Krumhansl sur la basse et l'aigu, et la fonction des accords.
+fois : Krumhansl sur la basse et l'aigu, et la fonction des accords (en triades, avec la
+cadence V → I et la sensible du mineur). Un majeur et son relatif mineur à moins de 0,1 sont
+dits « à trancher ».
 
 Mesuré le 2026-11-27 sur la prise live de « Monde immonde » (140 s), contre la grille
 retenue par JamAI après l'écoute, la vidéo et la recette librosa de la session :
@@ -233,9 +235,14 @@ def main():
     B = sum(bs / (bs.sum() or 1) for bs, tr in chroma)
     T = sum(tr / (tr.sum() or 1) for bs, tr in chroma)
     krum = ja.key_profile(B + T)
-    timeline = [(ja.CANDIDATES[j][0], ja.CANDIDATES[j][1], e - s) for (s, e), j in zip(segs, path) if j is not None]
+    # The key is judged on triads and dominant sevenths, whatever the grid shows: a sus or an
+    # add9 says nothing of the function (on « Hotel California » the extensions gave D major
+    # 0.43 against B minor 0.35; read as triads, B minor 0.68 against 0.43).
+    prim = ja.smooth([ja.chord_scores(tr, bs, only=ja.PRIMARY) for bs, tr in chroma], a.lissage or 0.2)
+    timeline = [(ja.CANDIDATES[j][0], ja.CANDIDATES[j][1], e - s) for (s, e), j in zip(segs, prim) if j is not None]
     by_chords = ja.key_from_chords(timeline)
     agree = krum[0][1] == by_chords[0][1]
+    key, verdict = ja.key_decision(krum, by_chords)
 
     if a.json:
         print(json.dumps({"file": a.fichier, "duration_s": round(dur, 3), "unit": unit,
@@ -246,8 +253,9 @@ def main():
                           "irregular_bars": [grid[i]["bar"] for i in counts],
                           "grid": grid, "per_unit": per if a.par_temps else None,
                           "key_krumhansl": [[n, round(r, 3)] for r, n, *_ in krum[:4]],
-                          "key_from_chords": [[n, round(s, 3)] for s, n in by_chords[:4]],
-                          "key_methods_agree": agree}, ensure_ascii=False, indent=1))
+                          "key_from_chords": [[n, round(s, 3), c] for s, n, c in by_chords[:4]],
+                          "key_methods_agree": agree, "key": key, "key_verdict": verdict},
+                         ensure_ascii=False, indent=1))
         return
 
     print(f"# {a.fichier} · {dur:.1f} s · de {a.debut:.1f} à {fin:.1f} s · par {unit}"
@@ -289,9 +297,9 @@ def main():
                   + "|".join(f" {' '.join(g['cell']) or '—':<9}" + ("*" if g["beats"] != n else " ") for g in line) + "|")
     print("\n## tonalité")
     print("   Krumhansl (basse + aigu) : " + " · ".join(f"{n} {r:+.3f}" for r, n, *_ in krum[:3]))
-    print("   fonction des accords     : " + " · ".join(f"{n} {s:.2f}" for s, n in by_chords[:3]))
-    print("   → " + (f"{krum[0][1]} : les deux méthodes s'accordent" if agree else
-                     f"les deux méthodes divergent ({krum[0][1]} / {by_chords[0][1]}) : ton oreille tranche"))
+    print("   fonction des accords     : " + " · ".join(f"{n} {s:.2f}" for s, n, _ in by_chords[:3])
+          + "   (triades et 7e de dominante, cadence V → I et sensible comptées)")
+    print("   → " + verdict)
     print("\n  Fondamentale et mode d'abord ; les 7e, 9e et sus sont des nuances à vérifier à l'oreille.")
 
 

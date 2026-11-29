@@ -78,6 +78,11 @@ def main():
     beat_times = ja.beats(env, fps, bpm)
     local = ja.local_tempi(beat_times)
     keys = ja.key_profile(pc)
+    # Krumhansl alone hears overtones and the bass: A major on « Hotel California », whose
+    # F#7 → Bm comes back in every loop. The function of the chords, beat by beat, hears it.
+    segs_b = list(zip(beat_times, beat_times[1:]))
+    by_chords = ja.function_key(x, sr, segs_b) if len(segs_b) >= 4 else []
+    key, verdict = ja.key_decision(keys, by_chords) if len(by_chords) > 1 else (keys[0][1], "Krumhansl seul")
 
     if a.temps:
         with open(a.temps, "w", encoding="utf-8") as fh:
@@ -92,6 +97,8 @@ def main():
             "centroid_hz": round(centroid), "bands_percent": [[lo, hi, round(s, 2)] for lo, hi, s in band_share],
             "pitch_classes_percent": {ja.FR[k]: round(100 * float(pc[k]), 2) for k in range(12)},
             "key_profile": [[n, round(r, 3)] for r, n, *_ in keys[:4]],
+            "key_from_chords": [[n, round(v, 3), c] for v, n, c in by_chords[:4]],
+            "key": key, "key_verdict": verdict,
             "tempo_bpm": round(bpm, 2), "tempo_candidates": [[round(b, 2), round(s, 3)] for b, s in cands],
             "beats": [round(t, 4) for t in beat_times],
             "local_tempo": [[s, e, round(b, 1)] for s, e, b in local],
@@ -116,8 +123,11 @@ def main():
     for k in np.argsort(-pc):
         print(f"   {ja.FR[k]:4s} {100 * pc[k]:5.2f} %  {'█' * int(pc[k] * 200)}")
     print("   tonalité qu'il suggère (Krumhansl) : "
-          + " · ".join(f"{n} {r:+.3f}" for r, n, *_ in keys[:3])
-          + "   — jamai-chords-audio.py la tranche avec les accords")
+          + " · ".join(f"{n} {r:+.3f}" for r, n, *_ in keys[:3]))
+    if by_chords:
+        print("   fonction des accords, temps par temps : "
+              + " · ".join(f"{n} {v:.2f}" for v, n, _ in by_chords[:3]))
+    print(f"   → {verdict}   (jamai-chords-audio.py la tranche sur la piste séparée)")
     print("\n# tempo (autocorrélation du flux spectral, a priori autour de 120 BPM)")
     print(f"   retenu : {bpm:.1f} BPM")
     for b, s in cands:

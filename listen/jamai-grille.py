@@ -521,6 +521,32 @@ DOUTE_TONALITE = 2.0     # points de couverture entre la 1re et la 2e : égalit�
 LECTURE_VOISINE = 10.0   # une gamme à moins de tant de points est une lecture possible
 
 
+def relatif_a_trancher(gammes, accords=None):
+    """Un majeur et son relatif mineur couvrent les mêmes notes : la couverture ne les
+    départage pas, et le poids de la tonique ne suffit pas (sur « Hotel California », ré majeur
+    et si mineur à 87,5 % chacun, ré gardé parce que la voix chante plus de ré). À moins de
+    DOUTE_TONALITE points, la tonalité des accords (jamai-chords-audio.py) tranche ; sans elle,
+    l'outil dit « à trancher ». Rend (tonalité, phrase)."""
+    g = gammes[0]
+    i = NOMS.index(g['tonique'])
+    rel = (i - 3) % 12 if 'majeur' in g['nom'] else (i + 3) % 12
+    autre = next((x for x in gammes[1:] if NOMS.index(x['tonique']) == rel
+                  and ('majeur' in x['nom']) != ('majeur' in g['nom'])), None)
+    if not autre or g['couverture'] - autre['couverture'] >= DOUTE_TONALITE:
+        return g['nom'], ''
+    cle = (accords or {}).get('key') or ''
+    if cle:
+        r, mode = cle.split()
+        t = NOMS[['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'].index(r)]
+        choix = next((x for x in (g, autre) if x['tonique'] == t
+                      and ('majeur' in x['nom']) == (mode == 'major')), None)
+        if choix:
+            return choix['nom'], (f"{g['nom']} et {autre['nom']} à égalité, tranché par les accords"
+                                  f" ({cle}) : {choix['nom']}")
+    return g['nom'], (f"{g['nom']} ou {autre['nom']} : relatif majeur ou mineur, à trancher (même"
+                      f" armure). Donne les accords (jamai_chords_audio) ou impose key")
+
+
 def recaler(notes, gammes, ton):
     """Poser chaque note sur le degré le plus proche de la gamme retenue,
     seulement quand le doute n'existe pas. Rend (notes, déplacées, raison).
@@ -772,6 +798,9 @@ def main():
         return b[i] + (k - i) * (b[i + 1] - b[i])
 
     ton = a.tonalite or gammes[0]['nom']
+    relatif = ''
+    if not a.tonalite:
+        ton, relatif = relatif_a_trancher(gammes, accords)
     if a.json:
         print(json.dumps({'notes': len(notes), 'justesse_cents': med_c, 'hors_35c': hors,
                           'pouls_candidats': p, 'pouls_retenu': p_ret, 'phrases': [len(x) for x in phr],
@@ -780,7 +809,8 @@ def main():
                           'egalite': egalite, 'levee': lev, 'levees': tab_lev,
                           'levees_egales': lev_egales if len(lev_egales) > 1 and mesure_barre1 is None else [],
                           'mesure_1_s': round(instant(0), 3), 'premiere_barre_s': barre1,
-                          'mesure_de_la_premiere_barre': mesure_barre1, 'tonalite': ton},
+                          'mesure_de_la_premiere_barre': mesure_barre1, 'tonalite': ton,
+                          'tonalite_a_trancher': relatif},
                          ensure_ascii=False, indent=1))
     else:
         print(f"# {a.prise} — {len(notes)} notes tenues ({source})")
@@ -801,6 +831,8 @@ def main():
             print(f"  {g['nom']:22s} {g['couverture']:5.1f} %   tonique entendue {g['poids_tonique']} fois")
         print(f"  → retenue : {ton}"
               + ("  (imposée)" if a.tonalite else "  (proposée — ton oreille peut la contredire)"))
+        if relatif:
+            print(f"  ⚖ {relatif}")
         print(f"\n## les grilles, AVANT d'écrire")
         print(f"  {'grille':22s} {'unité':>7} {'err.méd':>8} {'sil.int':>8} {'valeurs':>8} {'sur 1 unité':>12}")
         for l in lignes:

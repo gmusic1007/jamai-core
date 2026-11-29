@@ -334,6 +334,7 @@ check "its ABC plays the notes it was given, and keeps the D natural a near key 
 python3 "$LJ" make tie "$T/tie.mid" > /dev/null
 jamai-grille.py "$T/tie.mid" --bpm 120 --abc "$T/tie.abc" > "$T/tie.out" 2>&1
 abc2midi "$T/tie.abc" -o "$T/tie-back.mid" > /dev/null 2>&1
+check "a major key tied with its relative minor is said to be decided by ear" grep -q 'relatif majeur ou mineur, à trancher' "$T/tie.out"
 check "with two keys tied, jamai-grille moves no note and writes the A# ^A" bash -c "grep -q 'aucune note recalée' '$T/tie.out' && python3 '$LJ' sign '$T/tie.abc' '^A' 2 && python3 '$LJ' same '$T/tie.mid' '$T/tie-back.mid'"
 python3 "$LJ" make collide "$T/collide.mid" > /dev/null
 jamai-grille.py "$T/collide.mid" --bpm 120 --grille "4/4 · croche" --abc "$T/collide.abc" --brut > "$T/collide.out" 2>&1
