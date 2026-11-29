@@ -233,7 +233,9 @@ def main():
         print(f"\n  → {a.json}")
     if a.mid:
         ecrire_mid(notes, a.mid)
-        print(f"  → {a.mid}   (la grille, avant d'écrire : jamai-grille.py {a.mid} --abc ligne.abc)")
+        print(f"  → {a.mid}   (la grille, avant d'écrire : "
+              + ("jamai_grid sur ce MIDI, avec beats_path et abc_out)" if os.environ.get("JAMAI_VIA_MCP")
+                 else f"jamai-grille.py {a.mid} --temps temps.json --abc ligne.abc)"))
 
 
 if __name__ == "__main__":

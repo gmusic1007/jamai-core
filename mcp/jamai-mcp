@@ -34,7 +34,9 @@ except OSError:
 
 def run(args, stdin=None, timeout=300):
     try:
-        done = subprocess.run(args, input=stdin, capture_output=True, text=True, timeout=timeout)
+        # JAMAI_VIA_MCP: a tool's advice then names the MCP tools, not the terminal commands.
+        done = subprocess.run(args, input=stdin, capture_output=True, text=True, timeout=timeout,
+                              env=dict(os.environ, JAMAI_VIA_MCP="1"))
     except subprocess.TimeoutExpired:
         return "timed out after %d s: %s" % (timeout, " ".join(args)), True
     except OSError as exc:
@@ -109,7 +111,7 @@ def t_grid(a):
     for key, flag in (("key", "--tonalite"), ("grid", "--grille"), ("pickup", "--levee"), ("abc_out", "--abc"),
                       ("title", "--titre"), ("bpm", "--bpm"), ("beats_path", "--temps"),
                       ("first_bar", "--premiere-barre"), ("chords_path", "--accords"),
-                      ("json_out", "--json-out")):
+                      ("json_out", "--json-out"), ("author", "--auteur")):
         if a.get(key) is not None:
             args += [flag, str(a[key])]
     if a.get("json"):
@@ -353,12 +355,15 @@ TOOLS = [
                                  "to break a tie between two grids (4/4 and 3/4)."),
              "abc_out": dict(STR, description="Write the ABC score here."),
              "json_out": dict(STR, description="Write the tables of grids and pickups to this JSON file."),
+             "author": dict(STR, description="The C: line of the score: who played, who transcribed. "
+                            "Without it the score has no C: line."),
              "title": STR, "json": BOOL}, ["path"]), t_grid),
     ("jamai_separate", "LISTEN, step 0 for a song: separate the voice from the accompaniment with Demucs, "
      "writing voix.wav and accompagnement.wav (four_stems: voix, batterie, basse, autre). Do it before "
      "jamai_melody (a melody under a guitar is lost: 12 % of note onsets instead of 70 %) and before "
      "jamai_chords_audio on a song with singing. Needs `jamai listen-setup` once; jamai_doctor says if it is "
-     "there. Runs on the CPU by default (a few minutes per song): pass device cuda only when the person said "
+     "there. Runs on the CPU by default, 3 to 5 minutes per minute of music (measured: 11.5 min for 140 s, "
+     "20.6 min for 391 s): pass device cuda only when the person said "
      "the GPU is free.",
      schema({"path": dict(STR, description="The recording (wav, m4a, mp3, mp4)."),
              "out": dict(STR, description="Output folder. Default: <recording>-pistes/ beside it."),

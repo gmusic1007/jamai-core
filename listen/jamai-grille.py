@@ -30,6 +30,8 @@ réponse : l'outil affiche le tableau et dit laquelle il retient, et pourquoi.
                        changements d'accords pour départager deux grilles égales (4/4 et 3/4)
     --abc <fichier>    écrit la partition (sinon : analyse seulement)
     --titre <texte>    titre de la partition
+    --auteur <texte>   la ligne C: de la partition, qui a joué et qui a relevé (« Gérico Tremblay
+                       et Kimberley Bédard la prise · JamAI le relevé ») ; sans elle, pas de C:
     --json             sort tout en JSON
     --json-out <fichier>  écrit ce JSON (tableaux des grilles et des levées) dans un fichier
 
@@ -609,7 +611,7 @@ def une_par_unite(notes, place):
     return garde, pos, coll
 
 
-def ecrire_abc(notes, grille, place, lev, tonalite, titre, tempo_bpm):
+def ecrire_abc(notes, grille, place, lev, tonalite, titre, tempo_bpm, auteur=None):
     """`place(t)` : la position d'un instant en unités de grille, la mesure 1 à 0."""
     par_mes = grille['par_mesure']
     U = grille['unite']
@@ -640,9 +642,9 @@ def ecrire_abc(notes, grille, place, lev, tonalite, titre, tempo_bpm):
                 pieces.append({'mes': pos // par_mes, 'm': m, 'k': k, 'pp': pp, 'id': i})
             pos += prend; reste -= prend
 
-    # La derniere mesure se compte sur les MORCEAUX reellement produits, pas
-    # sur une prevision : une note finale plus longue que son intervalle pousse
-    # au-dela du total prevu, et l'index sortait du tableau.
+    # La dernière mesure se compte sur les MORCEAUX réellement produits, pas
+    # sur une prévision : une note finale plus longue que son intervalle pousse
+    # au-delà du total prévu, et l'index sortait du tableau.
     #
     # ET ELLE SE COMPLETE. Sans ce rembourrage la derniere mesure sort courte :
     # abc2midi previent (« Track 2 is 44 quarter notes long not 43 ») mais
@@ -691,7 +693,7 @@ def ecrire_abc(notes, grille, place, lev, tonalite, titre, tempo_bpm):
          f" {grille['err_ms']:.0f} ms · {grille['valeurs']} valeurs distinctes",
          f"% levée : {lev} unités",
          f"% tonalité : {tonalite}",
-         "X:1", f"T:{titre}", "C:Jerry ⚡ la prise · JamAI 🎸 le relevé",
+         "X:1", f"T:{titre}"] + ([f"C:{auteur}"] if auteur else []) + [
          f"M:{grille['mesure']}", f"L:{grille['L']}",
          # PIÈGE 5 : abc2midi TRONQUE un tempo décimal sans avertir. 90.18 → 90.
          f"Q:{'3/8' if ternaire else '1/4'}={int(round(tempo_bpm))}",
@@ -724,7 +726,7 @@ def main():
     ap.add_argument('--brut', action='store_true')
     ap.add_argument('--bpm', type=float)
     ap.add_argument('--temps'); ap.add_argument('--premiere-barre', type=float)
-    ap.add_argument('--accords'); ap.add_argument('--json-out')
+    ap.add_argument('--accords'); ap.add_argument('--json-out'); ap.add_argument('--auteur')
     a = ap.parse_args()
 
     if a.prise.lower().endswith(('.mid', '.midi')):
@@ -862,12 +864,12 @@ def main():
         try:
             jouees, bouge, raison = (notes, 0, '') if a.brut else recaler(notes, gammes, ton)
             if bouge:
-                alerte = '   ⚠ au-dela du quart : doute de la tonalite' if bouge > len(notes) // 4 else ''
-                print('\n  recalage sur %s : %d/%d notes deplacees%s'
+                alerte = '   ⚠ au-delà du quart : doute de la tonalité' if bouge > len(notes) // 4 else ''
+                print('\n  recalage sur %s : %d/%d notes déplacées%s'
                       % (ton, bouge, len(notes), alerte))
             if raison:
                 print(f"\n  {raison}")
-            texte, n, bilan = ecrire_abc(jouees, retenue, place, lev, ton, a.titre, 60 / p_ret)
+            texte, n, bilan = ecrire_abc(jouees, retenue, place, lev, ton, a.titre, 60 / p_ret, a.auteur)
         except ValueError as e:
             sys.exit(f"\n  ✗ REFUS D'ÉCRIRE : {e}\n"
                      "    Une valeur non notable serait gravée à trois points sans\n"
@@ -880,7 +882,9 @@ def main():
               f" ≈ {bilan['attendues']} attendues")
         if abs(n - bilan['attendues']) > 1:
             print(f"  ⚠ {n} mesures écrites pour ≈ {bilan['attendues']} : la partition dérive, ne la livre pas")
-        print("    Regarde l'image avant de livrer : abcm2ps -g -O s.svg puis rsvg-convert.")
+        print("    Regarde l'image avant de livrer : " + (
+            "jamai_render (l'ABC donne la partition en SVG, le MIDI et le MP3)." if os.environ.get("JAMAI_VIA_MCP")
+            else "jamai-render " + a.abc + " (la partition en SVG, le MIDI et le MP3)."))
 
 
 if __name__ == '__main__':

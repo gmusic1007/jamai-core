@@ -370,6 +370,7 @@ printf '%s\n' \
   '{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"musescore_live","arguments":{"action":"addDynamic","params":{"dynamic":"f"}}}}' \
   '{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"jamai_measure","arguments":{"path":"'"$LW"'"}}}' \
   '{"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"jamai_chords_audio","arguments":{"path":"'"$LW"'","beats_path":"'"$T/beats.json"'"}}}' \
+  '{"jsonrpc":"2.0","id":13,"method":"tools/call","params":{"name":"jamai_grid","arguments":{"path":"'"$T/harm.mid"'","bpm":120,"abc_out":"'"$T/mcp-harm.abc"'","author":"A test person"}}}' \
   | jamai-mcp > "$T/mcp.out" 2> "$T/mcp.err"
 check "mcp answers initialize" bash -c "sed -n 1p '$T/mcp.out' | jq -e '.result.serverInfo.name == \"jamai-core\"'"
 check "mcp lists 22 tools" bash -c "sed -n 2p '$T/mcp.out' | jq -e '.result.tools | length == 22'"
@@ -385,7 +386,8 @@ check "the plugin answers every action the agent tool offers" bash -c "for a in 
 check "mcp measures a recording" bash -c "sed -n 11p '$T/mcp.out' | jq -e '.result.isError == false and (.result.content[0].text | test(\"120.0 BPM\"))'"
 check "mcp names the chords and key of a recording" bash -c "sed -n 12p '$T/mcp.out' | jq -e '.result.isError == false and (.result.content[0].text | test(\"E minor\"))'"
 check "mcp tells an agent to listen with its tools before writing a script" bash -c "sed -n 1p '$T/mcp.out' | jq -e '.result.instructions | test(\"jamai_measure\")'"
-check "a notification gets no answer" test "$(wc -l < "$T/mcp.out")" -eq 12
+check "mcp grid advice names jamai_render, and the score carries the author given" bash -c "sed -n 13p '$T/mcp.out' | jq -e '.result.content[0].text | test(\"jamai_render\") and (test(\"abcm2ps\") | not)' && grep -q '^C:A test person' '$T/mcp-harm.abc'"
+check "a notification gets no answer" test "$(wc -l < "$T/mcp.out")" -eq 13
 
 echo "── suno"
 check "jamai-suno answers --help through its link" bash -c "jamai-suno --help | grep -q 'prepare,generate,tools,login,status'"
