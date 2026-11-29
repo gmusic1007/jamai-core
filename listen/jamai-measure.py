@@ -44,11 +44,25 @@ def main():
     dur = len(x) / sr
 
     # ── enveloppe RMS par 100 ms : où ça joue, où c'est silencieux
+    # Le plancher est RELATIF AU MORCEAU : 30 dB sous son niveau médian. La première version
+    # supposait des silences (actif = 12 dB au-dessus du 10e centile) : une prise jouée d'un bout
+    # à l'autre n'en a pas, et « Monde immonde » sortait 2 segments actifs de 0,4 s sur 140 s
+    # de musique ; sur « Hotel California » toute l'intro à la 12 cordes (0 à 55 s, 11 dB sous
+    # la médiane) était marquée silencieuse. Un trou de moins de 0,3 s n'est pas un silence.
     hop = sr // 10
     env_rms = np.array([np.sqrt(np.mean(x[i:i + hop] ** 2)) for i in range(0, max(len(x) - hop, 1), hop)])
     db = 20 * np.log10(env_rms + 1e-9)
-    floor = float(np.percentile(db, 10)) if len(db) else -90.0
-    active = db > floor + 12
+    median_db = float(np.median(db)) if len(db) else -90.0
+    floor = median_db - 30.0
+    active = db > floor
+    gap = None
+    for i, act in enumerate(list(active) + [True]):
+        if not act and gap is None:
+            gap = i
+        elif act and gap is not None:
+            if 0 < gap and i < len(active) and i - gap < 3:
+                active[gap:i] = True
+            gap = None
     segs, on = [], None
     for i, act in enumerate(active):
         if act and on is None:
@@ -59,6 +73,8 @@ def main():
             on = None
     if on is not None:
         segs.append((on / 10, len(active) / 10))
+    played = sum(e - s for s, e in segs)
+    throughout = bool(segs) and played >= 0.95 * dur and len(segs) <= 2
 
     # ── timbre, sur la prise entière
     p_sum = None
@@ -95,7 +111,8 @@ def main():
             "file": a.fichier, "duration_s": round(dur, 3), "sample_rate": sr,
             "peak": round(float(np.max(np.abs(x))) if len(x) else 0.0, 4),
             "rms": round(float(np.sqrt(np.mean(x ** 2))) if len(x) else 0.0, 5),
-            "active_segments": [[s, e] for s, e in segs],
+            "active_segments": [[s, e] for s, e in segs], "silence_floor_db": round(floor, 1),
+            "played_throughout": throughout,
             "centroid_hz": round(centroid), "bands_percent": [[lo, hi, round(s, 2)] for lo, hi, s in band_share],
             "pitch_classes_percent": {ja.FR[k]: round(100 * float(pc[k]), 2) for k in range(12)},
             "key_profile": [[n, round(r, 3)] for r, n, *_ in keys[:4]],
@@ -116,10 +133,13 @@ def main():
     print(f"# {a.fichier}")
     print(f"durée      : {dur:.2f} s   lu à {sr} Hz, mono")
     print(f"pic        : {np.max(np.abs(x)):.4f}   RMS global : {np.sqrt(np.mean(x ** 2)):.5f}")
-    print(f"\n# enveloppe (100 ms/case), plancher={floor:.1f} dB")
-    print(f"segments actifs (>0,3 s) : {len(segs)}")
-    for s, e in segs[:40]:
-        print(f"   {s:6.1f} → {e:6.1f} s   ({e - s:.1f} s)")
+    print(f"\n# enveloppe (100 ms/case), silence sous {floor:.1f} dB (médiane {median_db:.1f} dB − 30)")
+    if throughout:
+        print(f"joué d'un bout à l'autre : {played:.1f} s sur {dur:.1f}, aucun silence de plus de 0,3 s")
+    else:
+        print(f"segments actifs (>0,3 s) : {len(segs)}, {played:.1f} s joués sur {dur:.1f}")
+        for s, e in segs[:40]:
+            print(f"   {s:6.1f} → {e:6.1f} s   ({e - s:.1f} s)")
     sym = ''.join('#' if act else '.' for act in active)
     print("\n# carte temporelle, 1 caractère = 100 ms")
     for i in range(0, len(sym), 100):

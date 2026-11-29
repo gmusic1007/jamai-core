@@ -321,6 +321,7 @@ check "the listen fixture renders, in stereo" test "$(ffprobe -v error -show_ent
 jamai-measure.py "$LW" --temps "$T/beats.json" --json > "$T/measure.json" 2> "$T/measure.err"
 check "jamai-measure reads a stereo WAV at its length and finds 120 BPM" python3 "$LJ" measure "$T/measure.json" "$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$LW")"
 check "jamai-measure writes the beats for jamai-chords-audio" python3 "$LJ" beats "$T/beats.json"
+check "jamai-measure marks the 32 s of music active and the rendered tail silent" python3 "$LJ" activity "$T/measure.json"
 jamai-chords-audio.py "$LW" --temps "$T/beats.json" --par-temps --json > "$T/chords-audio.json" 2> "$T/chords-audio.err"
 check "jamai-chords-audio hears 90 % of the chord roots through the voice" python3 "$LJ" roots "$T/chords-audio.json" 0.9
 check "jamai-chords-audio writes the grid, 14 bars of 16 at least" python3 "$LJ" grid "$T/chords-audio.json" 14

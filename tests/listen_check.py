@@ -13,6 +13,7 @@
   listen_check.py lyrics  loop|clean                            jamai-paroles flags a looping pass, not a clean one
   listen_check.py melody                                        jamai-melodie merges glides and names octave jumps
   listen_check.py triads  <chords-out.json>                     one chord per bar, the first grid in triads
+  listen_check.py activity <measure.json>                       the 32 s of music active, the silent tail not
 
 Exit 0 when the check holds, 1 when it does not, and say what was found either way.
 The fixture: 16 bars of 4/4 at 120 BPM (2 s a bar), E minor,
@@ -95,6 +96,13 @@ def main():
         n = len(re.findall(re.escape(sys.argv[3]) + r"(?![,'])", body))
         print("%s written %d times, expected %s" % (sys.argv[3], n, sys.argv[4]))
         return n == int(sys.argv[4])
+    if what == "activity":
+        d = json.load(open(path, encoding="utf-8"))
+        segs = d["active_segments"]
+        played = sum(e - s for s, e in segs)
+        print("%d active segments, %.1f s played of %.1f, floor %s dB" % (len(segs), played, d["duration_s"],
+                                                                         d.get("silence_floor_db")))
+        return bool(segs) and segs[0][0] < 0.5 and 30 <= played <= 34 and not d.get("played_throughout")
     if what == "triads":
         d = json.load(open(path, encoding="utf-8"))
         q = lambda c: c[2:] if len(c) > 1 and c[1] == '#' else c[1:]
