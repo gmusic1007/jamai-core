@@ -315,45 +315,154 @@ def morceaux(p, L, note, ternaire):
     return out
 
 
-def nom_abc(midi, degres):
-    """Avec la bonne armure, chaque degré s'écrit LETTRE NUE. Une partition sans
-    altération dans le corps se lit d'un coup d'œil ; la même en dièses partout
-    est illisible même quand le MIDI est juste."""
-    cls = NOMS[int(round(midi)) % 12]
-    base = cls.rstrip('#')
-    lettre = FR2ABC[base]
-    alt = ''
-    if cls not in degres:
-        alt = '^' if cls.endswith('#') else '='
-        lettre = FR2ABC[base]
-    o = int(round(midi)) // 12 - 1
-    if o < 4:
-        return alt + lettre + ',' * (4 - o)
-    if o == 4:
-        return alt + lettre
-    return alt + lettre.lower() + "'" * (o - 5)
+def armure(tonalite):
+    """L'armure ÉCRITE, en ABC (« Em », « Bbm »).
+
+    ARMURE PRATIQUE, pas théorique. « la# mineur » demande sept dièses et ne
+    s'écrit jamais : c'est si bémol mineur, cinq bémols. Un lecteur à qui on
+    tend du la# mineur rit avant d'avoir lu la première note."""
+    BEMOLS = {'do#': 'Db', 'ré#': 'Eb', 'fa#': 'Gb', 'sol#': 'Ab', 'la#': 'Bb'}
+    EXOTIQUE_MAJ = {'do#', 'ré#', 'sol#', 'la#'}
+    EXOTIQUE_MIN = {'ré#', 'sol#', 'la#'}
+    tonique = tonalite.split()[0]
+    mineur = 'mineur' in tonalite
+    if tonique in (EXOTIQUE_MIN if mineur else EXOTIQUE_MAJ):
+        k = BEMOLS[tonique]
+    else:
+        k = FR2ABC[tonique.rstrip('#')] + ('#' if tonique.endswith('#') else '')
+    return k + ('m' if mineur else '')
 
 
-def recaler(notes, degres):
-    """Poser chaque note sur le degre le plus proche de la gamme retenue.
+LETTRES = 'CDEFGAB'
+NATUREL = {'C': 0, 'D': 2, 'E': 4, 'F': 5, 'G': 7, 'A': 9, 'B': 11}
+QUINTES = {'C': 0, 'G': 1, 'D': 2, 'A': 3, 'E': 4, 'B': 5, 'F#': 6, 'C#': 7,
+           'F': -1, 'Bb': -2, 'Eb': -3, 'Ab': -4, 'Db': -5, 'Gb': -6, 'Cb': -7}
+SIGNE = {-2: '__', -1: '_', 0: '=', 1: '^', 2: '^^'}
 
-    Ce n'est PAS anodin et le compte doit etre dit : sur comp-0001, 7 notes
-    sur 43 ont bouge et les 36 autres tombaient deja dedans — c'est ce
-    chiffre qui a confirme la tonalite APRES l'avoir choisie. Si la moitie
-    des notes doit bouger, c'est la tonalite qui est fausse, pas la prise.
+
+class Orthographe:
+    """Chaque note écrite par rapport à l'armure RÉELLEMENT ÉCRITE.
+
+    Payé le 2026-11-28 sur « Monde immonde » : la première version comparait
+    chaque note aux degrés de la gamme retenue (« mi mineur harm. », qui
+    contient ré#) alors que l'armure écrite était K:Em, un seul dièse. Les 24
+    ré#4 sont sortis `D`, qui se joue ré naturel, et le fichier ne portait
+    aucune altération. Ici :
+      - une note de l'armure s'écrit lettre nue ;
+      - la sensible du mineur harmonique est la 7e haussée, sur la lettre qui
+        précède la tonique, et elle porte TOUJOURS son signe (`^D` sous K:Em,
+        `=A` sous K:Bbm) ;
+      - toute autre note hors de l'armure porte son signe, en dièse dans une
+        armure à dièses, en bémol dans une armure à bémols ;
+      - en ABC une altération vaut jusqu'à la barre, et abc2midi la propage à
+        TOUTES les octaves de la lettre (vérifié le 2026-11-29 : `^A, … A`
+        s'y joue la#4). Une note qui suit, dans la même mesure, une note de la
+        même lettre autrement altérée reprend donc son signe, quelle que soit
+        l'octave (`^D … =D`, `=F, … ^F`). C'est aussi la lecture sûre pour un
+        musicien.
     """
-    cls = {NOMS.index(d) for d in degres}
-    n2, bouge = [], 0
+
+    def __init__(self, tonalite):
+        k = armure(tonalite)
+        self.mineur = k.endswith('m')
+        base = k[:-1] if self.mineur else k
+        self.harm = 'harm' in tonalite
+        q = QUINTES[base] - (3 if self.mineur else 0)
+        self.sig = {l: 0 for l in LETTRES}
+        for l in 'FCGDAEB'[:max(0, q)]:
+            self.sig[l] = 1
+        for l in 'BEADGCF'[:max(0, -q)]:
+            self.sig[l] = -1
+        self.dieses = q >= 0
+        self.lettre_tonique = base[0]
+        self.tonique = (NATUREL[base[0]] + (1 if '#' in base else -1 if 'b' in base[1:] else 0)) % 12
+        self.etat = {}
+
+    def nouvelle_mesure(self):
+        self.etat = {}
+
+    def epeler(self, pc):
+        """(lettre, altération) d'une classe de hauteur."""
+        for l in LETTRES:
+            if (NATUREL[l] + self.sig[l]) % 12 == pc:
+                return l, self.sig[l]
+        if self.mineur and self.harm and pc == (self.tonique - 1) % 12:
+            l = LETTRES[(LETTRES.index(self.lettre_tonique) - 1) % 7]
+            return l, ((pc - NATUREL[l] + 6) % 12) - 6
+        for l in LETTRES:                     # une lettre de l'armure, ramenée au naturel
+            if NATUREL[l] == pc:
+                return l, 0
+        if self.dieses:
+            l = next(l for l in LETTRES if (NATUREL[l] + 1) % 12 == pc)
+            return l, 1
+        l = next(l for l in LETTRES if (NATUREL[l] - 1) % 12 == pc)
+        return l, -1
+
+    def jeton(self, midi):
+        m = int(round(midi))
+        lettre, alt = self.epeler(m % 12)
+        o = (m - alt) // 12 - 1                # l'octave de la LETTRE : si#3 sonne do4
+        courant = self.etat.get(lettre, self.sig[lettre])
+        signe = ''
+        if alt != self.sig[lettre] or courant != alt:
+            signe = SIGNE[alt]
+        self.etat[lettre] = alt
+        if o < 4:
+            return signe + lettre + ',' * (4 - o)
+        if o == 4:
+            return signe + lettre
+        return signe + lettre.lower() + "'" * (o - 5)
+
+
+# Le recalage n'a lieu que si la tonalité ne fait pas de doute, et il ne
+# touche que les notes qu'aucune lecture voisine n'explique. Mesuré sur les
+# deux prises de la 0.5.0 (2026-11-27) :
+#  - Hotel California : ré majeur, si mineur, mi mineur et sol majeur se
+#    tenaient en 0,3 point ; 76/610 notes ont été poussées vers ré majeur et
+#    les la# du F#7 sont devenus si ;
+#  - Monde immonde : mi mineur harm. 90,8 %, mi mineur 83,0 % ; les deux ré
+#    naturels (25,06 et 25,20 s) ont été poussés vers ré#. Le ré n'est pas
+#    dans B7, donc « jamais une note de l'accord » ne les aurait pas gardés :
+#    ce qui les garde, c'est qu'une lecture voisine (mi mineur) les contient.
+DOUTE_TONALITE = 2.0     # points de couverture entre la 1re et la 2e : égalité
+LECTURE_VOISINE = 10.0   # une gamme à moins de tant de points est une lecture possible
+
+
+def recaler(notes, gammes, ton):
+    """Poser chaque note sur le degré le plus proche de la gamme retenue,
+    seulement quand le doute n'existe pas. Rend (notes, déplacées, raison).
+
+    Ce n'est PAS anodin et le compte doit être dit : sur comp-0001, 7 notes
+    sur 43 ont bougé et les 36 autres tombaient déjà dedans — c'est ce
+    chiffre qui a confirmé la tonalité APRÈS l'avoir choisie. Si la moitié
+    des notes doit bouger, c'est la tonalité qui est fausse, pas la prise.
+    """
+    g = next((x for x in gammes if x['nom'] == ton), gammes[0])
+    autres = [x for x in gammes if x is not g]
+    if autres and g['couverture'] - autres[0]['couverture'] < DOUTE_TONALITE:
+        return notes, 0, (f"aucune note recalée : {g['nom']} et {autres[0]['nom']} sont à "
+                          f"{g['couverture'] - autres[0]['couverture']:.1f} point, la tonalité fait doute")
+    cls = {NOMS.index(d) for d in g['degres']}
+    voisines = [x for x in autres if g['couverture'] - x['couverture'] < LECTURE_VOISINE]
+    gardees = set()
+    for x in voisines:
+        gardees |= {NOMS.index(d) for d in x['degres']}
+    n2, bouge, garde = [], 0, 0
     for n in notes:
         m = int(round(n['midi']))
         if m % 12 not in cls:
-            for k in (1, -1, 2, -2):
-                if (m + k) % 12 in cls:
-                    m += k
-                    break
-            bouge += 1
+            if m % 12 in gardees:
+                garde += 1
+            else:
+                for k in (1, -1, 2, -2):
+                    if (m + k) % 12 in cls:
+                        m += k
+                        break
+                bouge += 1
         n2.append(dict(n, midi=float(m)))
-    return n2, bouge
+    raison = (f"{garde} note(s) hors de la gamme gardée(s) telle(s) qu'entendue(s) : une lecture "
+              f"voisine les contient ({', '.join(x['nom'] for x in voisines[:3])})") if garde else ''
+    return n2, bouge, raison
 
 
 def ecrire_abc(notes, grille, lev, degres, tonalite, titre, tempo_bpm):
@@ -401,12 +510,15 @@ def ecrire_abc(notes, grille, lev, degres, tonalite, titre, tempo_bpm):
             pieces.append({'mes': pieces[-1]['mes'], 'm': None, 'k': k,
                            'pp': pp, 'id': -1})
     barres = [[] for _ in range(max(pc['mes'] for pc in pieces) + 1)]
+    ortho = Orthographe(tonalite)
     for j, pc in enumerate(pieces):
+        if j == 0 or pc['mes'] != pieces[j - 1]['mes']:
+            ortho.nouvelle_mesure()
         # UNE LIAISON NE JOINT QUE DES MORCEAUX DU MÊME ÉVÉNEMENT. Sans cette
         # règle, deux attaques voisines sur la même hauteur fondent en une seule
         # note : 43 deviennent 40, sans une erreur affichée.
         lie = pc['id'] >= 0 and j + 1 < len(pieces) and pieces[j + 1]['id'] == pc['id']
-        tok = ('z' if pc['m'] is None else nom_abc(pc['m'], degres))
+        tok = ('z' if pc['m'] is None else ortho.jeton(pc['m']))
         tok += '' if pc['k'] == 1 else str(pc['k'])
         tok += '-' if lie else ''
         barres[pc['mes']].append((pc['pp'], tok))
@@ -425,19 +537,6 @@ def ecrire_abc(notes, grille, lev, degres, tonalite, titre, tempo_bpm):
 
     med = sorted(n['midi'] for n in notes)[len(notes) // 2]
     cle = 'bass' if med < 60 else 'treble'
-    # ARMURE PRATIQUE, pas theorique. « la# mineur » demande sept dieses et
-    # ne s'ecrit jamais : c'est si bemol mineur, cinq bemols. Un lecteur a qui
-    # on tend du la# mineur rit avant d'avoir lu la premiere note.
-    BEMOLS = {'do#': 'Db', 'ré#': 'Eb', 'fa#': 'Gb', 'sol#': 'Ab', 'la#': 'Bb'}
-    EXOTIQUE_MAJ = {'do#', 'ré#', 'sol#', 'la#'}
-    EXOTIQUE_MIN = {'ré#', 'sol#', 'la#'}
-    tonique = tonalite.split()[0]
-    mineur = 'mineur' in tonalite
-    if tonique in (EXOTIQUE_MIN if mineur else EXOTIQUE_MAJ):
-        armure = BEMOLS[tonique]
-    else:
-        armure = FR2ABC[tonique.rstrip('#')] + ('#' if tonique.endswith('#') else '')
-    armure += 'm' if mineur else ''
 
     L = ["% Partition écrite par jamai-grille.py — la grille a été MESURÉE avant",
          "% d'écrire, jamais devinée. Le tableau des grilles candidates est dans",
@@ -451,7 +550,7 @@ def ecrire_abc(notes, grille, lev, degres, tonalite, titre, tempo_bpm):
          f"M:{grille['mesure']}", f"L:{grille['L']}",
          # PIÈGE 5 : abc2midi TRONQUE un tempo décimal sans avertir. 90.18 → 90.
          f"Q:{'3/8' if ternaire else '1/4'}={int(round(tempo_bpm))}",
-         "%%measurenb 1", f"K:{armure}",
+         "%%measurenb 1", f"K:{armure(tonalite)}",
          f'V:1 name="Sa ligne" sname="Mél" clef={cle}',
          "%%MIDI gchordoff", "%%MIDI program 74",
          # FluidSynth réverbère par défaut et le publieur ne passe pas -R 0.
@@ -543,11 +642,13 @@ def main():
 
     if a.abc:
         try:
-            jouees, bouge = (notes, 0) if a.brut else recaler(notes, degres)
+            jouees, bouge, raison = (notes, 0, '') if a.brut else recaler(notes, gammes, ton)
             if bouge:
                 alerte = '   ⚠ au-dela du quart : doute de la tonalite' if bouge > len(notes) // 4 else ''
                 print('\n  recalage sur %s : %d/%d notes deplacees%s'
                       % (ton, bouge, len(notes), alerte))
+            if raison:
+                print(f"\n  {raison}")
             texte, n = ecrire_abc(jouees, retenue, lev, degres, ton, a.titre, 60 / p_ret)
         except ValueError as e:
             sys.exit(f"\n  ✗ REFUS D'ÉCRIRE : {e}\n"

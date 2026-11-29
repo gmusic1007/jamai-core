@@ -6,12 +6,19 @@
   listen_check.py roots   <chords-audio.json> <min-share>       chord roots, beat by beat
   listen_check.py key     <chords-audio.json>                   E minor, by both methods
   listen_check.py grid    <chords-audio.json> <min-bars>        bar cells of the grid
+  listen_check.py make    <case> <out.mid>                      write a MIDI line whose notes are known
+  listen_check.py sign    <file.abc> <token> <n>                the token (^D) is written n times
+  listen_check.py same    <a.mid> <b.mid>                       both play the same pitches, in order
 
 Exit 0 when the check holds, 1 when it does not, and say what was found either way.
 The fixture: 16 bars of 4/4 at 120 BPM (2 s a bar), E minor,
 | Em Em B7 B7 | Em Em B7 B7 | G G A A | G G B7 B7 |, a voice singing over the guitar.
 """
 import json
+import os
+import re
+import struct
+import subprocess
 import sys
 
 GRID = "Em Em B7 B7 Em Em B7 B7 G G A A G G B7 B7".split()
@@ -23,8 +30,65 @@ def root(chord):
     return NAMES.index(chord[:2] if len(chord) > 1 and chord[1] == '#' else chord[0])
 
 
+# MIDI lines for jamai-grille.py, at 120 BPM: one unit of « 4/4 · croche » is 0.25 s.
+E, Fs, G, A, B, C5, D, Ds = 64, 66, 67, 69, 71, 72, 62, 63
+CASES = {
+    # E harmonic minor: two leading tones (D#4) and one D natural. mi mineur harm. comes first
+    # (31 notes of 32), mi mineur three points behind: the D natural is a near reading, kept.
+    "harm": [E, G, B, G, E, G, B, G, Fs, A, B, A, Ds, Fs, A, B,
+             E, G, B, G, E, D, E, G, C5, B, A, G, Fs, Ds, E, E],
+    # D major and B minor tie (30 notes of 32 each), with two A# from an F#7: no note may move,
+    # and the A# stay A#. Measured on « Hotel California »: 76 of 610 notes moved, A# became B.
+    "tie": [71, 62, 66, 62, 71, 62, 66, 62, 70, 73, 66, 73, 69, 62, 66, 71,
+            67, 71, 62, 71, 69, 73, 64, 73, 70, 73, 66, 73, 69, 66, 62, 71],
+}
+
+
+def write_midi(path, pitches, step=0.25, vel=90):
+    """A format-0 MIDI file at 120 BPM, one note every `step` seconds, each held for `step`."""
+    div, ev = 480, []
+    tick = lambda s: int(round(s * 2 * div))          # 120 BPM: two quarters a second
+    for i, m in enumerate(pitches):
+        ev += [(tick(i * step), 0x90, m, vel), (tick((i + 1) * step) - 1, 0x80, m, 0)]
+    ev.sort(key=lambda e: (e[0], e[1] == 0x90))
+    data, last = b"\x00\xff\x51\x03\x07\xa1\x20", 0
+    for t, st, m, v in ev:
+        d, buf = t - last, [t - last & 0x7f]
+        d >>= 7
+        while d:
+            buf.insert(0, 0x80 | (d & 0x7f))
+            d >>= 7
+        data += bytes(buf) + bytes([st, m, v])
+        last = t
+    data += b"\x00\xff\x2f\x00"
+    with open(path, "wb") as fh:
+        fh.write(b"MThd" + struct.pack(">IHHH", 6, 0, 1, div) + b"MTrk" + struct.pack(">I", len(data)) + data)
+
+
+def pitches(path):
+    here = os.path.dirname(os.path.abspath(__file__))
+    out = subprocess.run([sys.executable, os.path.join(here, "..", "listen", "jamai-midi.py"), path],
+                         capture_output=True, text=True).stdout
+    notes = sorted((float(p[1]), int(p[4])) for p in (l.split() for l in out.splitlines())
+                   if len(p) >= 8 and p[0].isdigit())
+    return [m for _, m in notes]
+
+
 def main():
     what, path = sys.argv[1], sys.argv[2]
+    if what == "make":
+        write_midi(sys.argv[3], CASES[path])
+        print("%d notes in %s" % (len(CASES[path]), sys.argv[3]))
+        return True
+    if what == "sign":
+        body = "".join(l for l in open(path, encoding="utf-8") if l.startswith("[V:"))
+        n = len(re.findall(re.escape(sys.argv[3]) + r"(?![,'])", body))
+        print("%s written %d times, expected %s" % (sys.argv[3], n, sys.argv[4]))
+        return n == int(sys.argv[4])
+    if what == "same":
+        a, b = pitches(path), pitches(sys.argv[3])
+        print("%d and %d notes, %d pitches differ" % (len(a), len(b), sum(x != y for x, y in zip(a, b))))
+        return a == b
     d = json.load(open(path, encoding="utf-8"))
     if what == "measure":
         real = float(sys.argv[3])

@@ -326,6 +326,15 @@ check "jamai-chords-audio hears 90 % of the chord roots through the voice" pytho
 check "jamai-chords-audio writes the grid, 14 bars of 16 at least" python3 "$LJ" grid "$T/chords-audio.json" 14
 check "jamai-chords-audio names E minor, by both methods" python3 "$LJ" key "$T/chords-audio.json"
 check "jamai-chords-audio reads a m4a through ffmpeg" bash -c "ffmpeg -nostdin -v error -y -i '$LW' -c:a aac '$T/take.m4a' && jamai-chords-audio.py '$T/take.m4a' | grep -q 'E minor'"
+python3 "$LJ" make harm "$T/harm.mid" > /dev/null
+jamai-grille.py "$T/harm.mid" --bpm 120 --abc "$T/harm.abc" > "$T/harm.out" 2>&1
+check "jamai-grille writes ^D on each leading tone of E harmonic minor" python3 "$LJ" sign "$T/harm.abc" '^D' 2
+abc2midi "$T/harm.abc" -o "$T/harm-back.mid" > /dev/null 2>&1
+check "its ABC plays the notes it was given, and keeps the D natural a near key holds" python3 "$LJ" same "$T/harm.mid" "$T/harm-back.mid"
+python3 "$LJ" make tie "$T/tie.mid" > /dev/null
+jamai-grille.py "$T/tie.mid" --bpm 120 --abc "$T/tie.abc" > "$T/tie.out" 2>&1
+abc2midi "$T/tie.abc" -o "$T/tie-back.mid" > /dev/null 2>&1
+check "with two keys tied, jamai-grille moves no note and writes the A# ^A" bash -c "grep -q 'aucune note recalée' '$T/tie.out' && python3 '$LJ' sign '$T/tie.abc' '^A' 2 && python3 '$LJ' same '$T/tie.mid' '$T/tie-back.mid'"
 check "listen-setup --dry-run names its three steps and installs nothing" bash -c "JAMAI_LISTEN_VENV='$T/listen-venv' jamai listen-setup --dry-run | grep -q 'nothing done' && test ! -e '$T/listen-venv'"
 check "doctor reports the optional listening libraries" grep -q 'listen+' "$T/doctor.log"
 if python3 -c 'import faster_whisper' 2>/dev/null; then
