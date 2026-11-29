@@ -16,6 +16,8 @@ tirer, seulement une estimation — et le devoir de dire à quel point elle est 
     --premiere-barre <s>   impose la barre de la mesure 1 au temps le plus proche de cet instant :
                            les mesures d'avant sont l'introduction, comptées en arrière depuis elle
     --json                 tout en JSON
+    --json-out <fichier>   écrit ce JSON dans un fichier, avec un accord par mesure (celui qui la
+                           couvre le plus) : jamai-grille.py --accords le lit
 
 Méthode (numpy seulement, lib/jamai_audio.py) : pour chaque temps, un spectre fin (1,35 Hz par
 case), la basse (E1–E3) à part de l'accord (C3–C7), un gabarit d'accord par fondamentale, la
@@ -159,6 +161,7 @@ def main():
     ap.add_argument("--par-temps", action="store_true")
     ap.add_argument("--premiere-barre", type=float)
     ap.add_argument("--json", action="store_true")
+    ap.add_argument("--json-out", help="écrit le JSON complet (un accord par mesure compris) dans ce fichier")
     a = ap.parse_args()
 
     try:
@@ -189,6 +192,16 @@ def main():
     if not segs:
         sys.exit("  ✗ aucun temps entre %.1f et %.1f s" % (a.debut, fin))
 
+    # TRIADES D'ABORD. Le chemin d'accords se trace en triades et en 7e de dominante ; les
+    # extensions (sus, add9, maj7, 6, m7) ne viennent qu'en second, sur la même fondamentale.
+    # Payé sur les deux tests de la 0.5.0 : Hotel California, 71 % de fondamentales justes mais
+    # 62 % avec la qualité, à cause des sus ; Monde immonde, Em7 presque partout, et Dsus4 là où
+    # la référence a G (Dsus4 et Gsus2 ont les mêmes trois notes).
+    # The path is traced on every template, because a template with four notes finds the root
+    # (Em7 and G6 told apart by their bass: 6/6 roots on « Monde immonde »). Each chord is then
+    # NAMED as a triad or a dominant seventh: m7 and madd9 read m, maj7, 6 and add9 read major,
+    # and a sus, which has no third, the major triad it resolves to. Traced on triads alone, the
+    # path put G where Em7 was on half the verse of « Monde immonde ».
     chroma = [ja.bass_treble(x, sr, s, e) for s, e in segs]
     rows = [ja.chord_scores(tr, bs) for bs, tr in chroma]
     path = ja.smooth(rows, a.lissage) if a.lissage > 0 else [
@@ -196,11 +209,14 @@ def main():
     per = []
     for (s, e), (bs, tr), r, j in zip(segs, chroma, rows, path):
         if j is None:
-            per.append({"t": round(s, 3), "d": round(e - s, 3), "chord": None})
+            per.append({"t": round(s, 3), "d": round(e - s, 3), "chord": None, "extension": None})
             continue
-        per.append({"t": round(s, 3), "d": round(e - s, 3), "chord": ja.label(j),
+        k = ja.primary(j)
+        per.append({"t": round(s, 3), "d": round(e - s, 3), "chord": ja.label(k),
+                    "extension": ja.label(j) if k != j else None,
                     "force": round(ja.force(r, j), 3),
                     "bass": ja.NAMES[int(np.argmax(bs))] if bs.sum() > 1e-9 else None})
+    prim_path = [None if p["chord"] is None else ja.index(p["chord"]) for p in per]
 
     # accords : les temps consécutifs du même accord, fondus
     chords = []
@@ -209,17 +225,20 @@ def main():
             c = chords[-1]
             c["d"] = round(p["t"] + p["d"] - c["t"], 3)
             c["n"] += 1
+            c["exts"][p.get("extension")] += 1
             if p.get("force") is not None:
                 c["force"] = min(c["force"], p["force"])
                 c["basses"][p["bass"]] += 1
         else:
             chords.append({"t": p["t"], "d": p["d"], "n": 1, "chord": p["chord"], "force": p.get("force"),
-                           "basses": Counter([p.get("bass")])})
+                           "basses": Counter([p.get("bass")]), "exts": Counter([p.get("extension")])})
     for c in chords:
         c["bass"] = c.pop("basses").most_common(1)[0][0]
+        ext, n = c.pop("exts").most_common(1)[0]
+        c["extension"] = ext if ext and 2 * n >= c["n"] else None
 
     # grille
-    grid, counts, first = [], [], None
+    grid, grid_ext, counts, first = [], [], [], None
     if unit == "temps":
         n = max(1, a.temps_par_mesure)
         if a.premiere_barre is not None:
@@ -228,34 +247,50 @@ def main():
         if first is None:
             first = starts[1] if len(starts) > 1 and starts[1] - starts[0] < n else starts[0]
         grid = bar_cells(per, starts, first)
+        grid_ext = bar_cells([dict(p, chord=p.get("extension") or p["chord"]) for p in per], starts, first)
         counts = [i for i, g in enumerate(grid) if g["beats"] != n and i > 0]
     first_bar = next((g["t"] for g in grid if g["bar"] == 1), None)
+    # un accord par mesure : celui qui la couvre le plus, pour relire une mesure sans recompter
+    bars = []
+    for k, g in enumerate(grid):
+        end = grid[k + 1]["t"] if k + 1 < len(grid) else float("inf")
+        held, held_ext = Counter(), Counter()
+        for p in per:
+            if p["chord"] and g["t"] <= p["t"] < end:
+                held[p["chord"]] += p["d"]
+                held_ext[p.get("extension") or p["chord"]] += p["d"]
+        bars.append({"bar": g["bar"], "t": g["t"], "beats": g["beats"],
+                     "chord": held.most_common(1)[0][0] if held else None,
+                     "with_extension": held_ext.most_common(1)[0][0] if held_ext else None})
 
     # tonalité
     B = sum(bs / (bs.sum() or 1) for bs, tr in chroma)
     T = sum(tr / (tr.sum() or 1) for bs, tr in chroma)
     krum = ja.key_profile(B + T)
-    # The key is judged on triads and dominant sevenths, whatever the grid shows: a sus or an
-    # add9 says nothing of the function (on « Hotel California » the extensions gave D major
-    # 0.43 against B minor 0.35; read as triads, B minor 0.68 against 0.43).
-    prim = ja.smooth([ja.chord_scores(tr, bs, only=ja.PRIMARY) for bs, tr in chroma], a.lissage or 0.2)
-    timeline = [(ja.CANDIDATES[j][0], ja.CANDIDATES[j][1], e - s) for (s, e), j in zip(segs, prim) if j is not None]
+    # The key is judged on the triads and dominant sevenths: a sus or an add9 says nothing of
+    # the function (on « Hotel California » the extensions gave D major 0.43 against B minor
+    # 0.35; read as triads, B minor 0.68 against 0.43).
+    timeline = [(ja.CANDIDATES[j][0], ja.CANDIDATES[j][1], e - s) for (s, e), j in zip(segs, prim_path) if j is not None]
     by_chords = ja.key_from_chords(timeline)
     agree = krum[0][1] == by_chords[0][1]
     key, verdict = ja.key_decision(krum, by_chords)
 
-    if a.json:
-        print(json.dumps({"file": a.fichier, "duration_s": round(dur, 3), "unit": unit,
+    doc = {"file": a.fichier, "duration_s": round(dur, 3), "unit": unit,
                           "tempo_bpm": round(bpm, 2) if bpm else None, "smoothing": a.lissage,
                           "chords": chords, "beats_per_bar": a.temps_par_mesure if grid else None,
                           "pickup_beats": grid[0]["beats"] if grid and grid[0]["beats"] < a.temps_par_mesure else 0,
                           "first_bar_s": first_bar, "first_bar_imposed": a.premiere_barre is not None,
                           "irregular_bars": [grid[i]["bar"] for i in counts],
-                          "grid": grid, "per_unit": per if a.par_temps else None,
+                          "grid": grid, "grid_with_extensions": grid_ext, "bars": bars,
+                          "per_unit": per if a.par_temps else None,
                           "key_krumhansl": [[n, round(r, 3)] for r, n, *_ in krum[:4]],
                           "key_from_chords": [[n, round(s, 3), c] for s, n, c in by_chords[:4]],
-                          "key_methods_agree": agree, "key": key, "key_verdict": verdict},
-                         ensure_ascii=False, indent=1))
+                          "key_methods_agree": agree, "key": key, "key_verdict": verdict}
+    if a.json_out:
+        with open(a.json_out, "w", encoding="utf-8") as fh:
+            json.dump(dict(doc, per_unit=per), fh, ensure_ascii=False, indent=1)
+    if a.json:
+        print(json.dumps(doc, ensure_ascii=False, indent=1))
         return
 
     print(f"# {a.fichier} · {dur:.1f} s · de {a.debut:.1f} à {fin:.1f} s · par {unit}"
@@ -269,14 +304,26 @@ def main():
             else:
                 print(f" {p['t']:7.2f}s  {p['chord']:>7}   {p['force']:5.3f}  {p['bass'] or '':3}"
                       + ("   ← hésite" if p["force"] < HESITE else ""))
-    print(f"\n## accords ({len(chords)} changements)")
-    print(f"   début    durée  {unit:>7}   accord   basse  force min")
+    print(f"\n## accords ({len(chords)} changements) — triades et 7e de dominante d'abord")
+    print(f"   début    durée  {unit:>7}   accord   basse  force min   extension proposée")
     for c in chords:
         if c["chord"] is None:
             print(f"  {c['t']:6.1f}s  {c['d']:5.1f}s  {c['n']:6d}        —")
             continue
         print(f"  {c['t']:6.1f}s  {c['d']:5.1f}s  {c['n']:6d}   {c['chord']:>7}  {c['bass'] or '':5}  {c['force']:.3f}"
+              + (f"       {c['extension']}" if c.get("extension") else "")
               + ("   ← hésite" if c["force"] < HESITE else ""))
+
+    def show(cells, title):
+        n = a.temps_par_mesure
+        intro = [g for g in cells if g["bar"] < 1]
+        print(title)
+        rows = ([intro] if intro else []) + [[g for g in cells if g["bar"] >= 1][k:k + 4]
+                                             for k in range(0, len(cells) - len(intro), 4)]
+        for line in rows:
+            name = "intro" if line[0]["bar"] < 1 else "m.%d" % line[0]["bar"]
+            print(f"  {line[0]['t']:6.1f}s  {name:<5} |"
+                  + "|".join(f" {' '.join(g['cell']) or '—':<9}" + ("*" if g["beats"] != n else " ") for g in line) + "|")
     if grid:
         n = a.temps_par_mesure
         print(f"\n## grille — {n} temps par mesure, la barre là où les mesures changent le moins d'accord")
@@ -289,18 +336,17 @@ def main():
         if counts:
             print("   mesures irrégulières (un temps de plus ou de moins, à vérifier à l'oreille) : "
                   + ", ".join(f"m.{grid[i]['bar']} ({grid[i]['beats']} temps)" for i in counts))
-        rows = ([intro] if intro else []) + [[g for g in grid if g["bar"] >= 1][k:k + 4]
-                                             for k in range(0, len(grid) - len(intro), 4)]
-        for line in rows:
-            name = "intro" if line[0]["bar"] < 1 else "m.%d" % line[0]["bar"]
-            print(f"  {line[0]['t']:6.1f}s  {name:<5} |"
-                  + "|".join(f" {' '.join(g['cell']) or '—':<9}" + ("*" if g["beats"] != n else " ") for g in line) + "|")
+        show(grid, "")
+        show(grid_ext, "\n## la même grille avec les extensions proposées (en second : 7e, 9e, sus et 6 à vérifier"
+                       " à l'oreille)")
+    if a.json_out:
+        print(f"\n  → {a.json_out}   (un accord par mesure : « bars »)")
     print("\n## tonalité")
     print("   Krumhansl (basse + aigu) : " + " · ".join(f"{n} {r:+.3f}" for r, n, *_ in krum[:3]))
     print("   fonction des accords     : " + " · ".join(f"{n} {s:.2f}" for s, n, _ in by_chords[:3])
           + "   (triades et 7e de dominante, cadence V → I et sensible comptées)")
     print("   → " + verdict)
-    print("\n  Fondamentale et mode d'abord ; les 7e, 9e et sus sont des nuances à vérifier à l'oreille.")
+    print("\n  Fondamentale et mode d'abord : la première grille. Les extensions sont des nuances à vérifier à l'oreille.")
 
 
 if __name__ == "__main__":

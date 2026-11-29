@@ -31,6 +31,7 @@ réponse : l'outil affiche le tableau et dit laquelle il retient, et pourquoi.
     --abc <fichier>    écrit la partition (sinon : analyse seulement)
     --titre <texte>    titre de la partition
     --json             sort tout en JSON
+    --json-out <fichier>  écrit ce JSON (tableaux des grilles et des levées) dans un fichier
 
 L'outil REFUSE d'écrire un ABC portant une valeur non notable. C'est voulu :
 5/8 et 7/8 n'existent pas, abcm2ps les grave à trois points, et personne ne
@@ -723,7 +724,7 @@ def main():
     ap.add_argument('--brut', action='store_true')
     ap.add_argument('--bpm', type=float)
     ap.add_argument('--temps'); ap.add_argument('--premiere-barre', type=float)
-    ap.add_argument('--accords')
+    ap.add_argument('--accords'); ap.add_argument('--json-out')
     a = ap.parse_args()
 
     if a.prise.lower().endswith(('.mid', '.midi')):
@@ -801,8 +802,7 @@ def main():
     relatif = ''
     if not a.tonalite:
         ton, relatif = relatif_a_trancher(gammes, accords)
-    if a.json:
-        print(json.dumps({'notes': len(notes), 'justesse_cents': med_c, 'hors_35c': hors,
+    doc = {'notes': len(notes), 'justesse_cents': med_c, 'hors_35c': hors,
                           'pouls_candidats': p, 'pouls_retenu': p_ret, 'phrases': [len(x) for x in phr],
                           'gammes': gammes[:6], 'grilles': lignes, 'retenue': retenue,
                           'grilles_egales': [l['nom'] for l in egales] if len(egales) > 1 else [],
@@ -810,8 +810,12 @@ def main():
                           'levees_egales': lev_egales if len(lev_egales) > 1 and mesure_barre1 is None else [],
                           'mesure_1_s': round(instant(0), 3), 'premiere_barre_s': barre1,
                           'mesure_de_la_premiere_barre': mesure_barre1, 'tonalite': ton,
-                          'tonalite_a_trancher': relatif},
-                         ensure_ascii=False, indent=1))
+                          'tonalite_a_trancher': relatif}
+    if a.json_out:
+        with open(a.json_out, 'w', encoding='utf-8') as fh:
+            json.dump(doc, fh, ensure_ascii=False, indent=1)
+    if a.json:
+        print(json.dumps(doc, ensure_ascii=False, indent=1))
     else:
         print(f"# {a.prise} — {len(notes)} notes tenues ({source})")
         print(f"\n## justesse")

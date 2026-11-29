@@ -325,6 +325,8 @@ jamai-chords-audio.py "$LW" --temps "$T/beats.json" --par-temps --json > "$T/cho
 check "jamai-chords-audio hears 90 % of the chord roots through the voice" python3 "$LJ" roots "$T/chords-audio.json" 0.9
 check "jamai-chords-audio writes the grid, 14 bars of 16 at least" python3 "$LJ" grid "$T/chords-audio.json" 14
 check "jamai-chords-audio names E minor, by both methods" python3 "$LJ" key "$T/chords-audio.json"
+jamai-chords-audio.py "$LW" --temps "$T/beats.json" --json-out "$T/chords-out.json" > "$T/chords-out.log" 2>&1
+check "jamai-chords-audio writes a file with one chord per bar, its first grid in triads" python3 "$LJ" triads "$T/chords-out.json"
 check "jamai-chords-audio reads a m4a through ffmpeg" bash -c "ffmpeg -nostdin -v error -y -i '$LW' -c:a aac '$T/take.m4a' && jamai-chords-audio.py '$T/take.m4a' | grep -q 'E minor'"
 python3 "$LJ" make harm "$T/harm.mid" > /dev/null
 jamai-grille.py "$T/harm.mid" --bpm 120 --abc "$T/harm.abc" > "$T/harm.out" 2>&1

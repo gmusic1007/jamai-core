@@ -339,6 +339,23 @@ def chord_scores(treble, bass, bass_weight=0.6, extension_cost=0.04, only=None):
     return out
 
 
+REDUCE = {'m7': 'm', 'madd9': 'm', 'maj7': '', '6': '', 'add9': '', 'sus4': '', 'sus2': ''}
+
+
+def primary(j):
+    """The triad or dominant seventh that names candidate j: Em7 → Em, G6 → G, Cadd9 → C, and a
+    sus, which has no third, the major triad of its root, the chord it resolves to (Asus4 → A).
+    Returns an index into CANDIDATES."""
+    r, suf, _ = CANDIDATES[j]
+    return j if suf in PRIMARY else index(NAMES[r] + REDUCE.get(suf, ''))
+
+
+def index(name):
+    """The CANDIDATES index of a label such as 'F#m' or 'B7'."""
+    root = name[:2] if len(name) > 1 and name[1] == '#' else name[:1]
+    return CANDIDATES.index(next(c for c in CANDIDATES if c[0] == NAMES.index(root) and c[1] == name[len(root):]))
+
+
 def label(j):
     r, suf, _ = CANDIDATES[j]
     return NAMES[r] + suf
@@ -482,10 +499,12 @@ def key_decision(krum, by_chords, close=0.1):
 
 
 def function_key(x, sr, segments, smoothing=0.2):
-    """The key by the function of the chords, on triads and dominant sevenths, for a list of
-    (start, end) segments (one per beat). Returns key_from_chords()."""
+    """The key by the function of the chords, for a list of (start, end) segments (one per
+    beat): the chord path on every template, each chord named as its triad or dominant
+    seventh (primary()). Returns key_from_chords()."""
     chroma = [bass_treble(x, sr, s, e) for s, e in segments]
-    rows = [chord_scores(tr, bs, only=PRIMARY) for bs, tr in chroma]
+    rows = [chord_scores(tr, bs) for bs, tr in chroma]
     path = smooth(rows, smoothing)
+    named = [None if j is None else primary(j) for j in path]
     return key_from_chords([(CANDIDATES[j][0], CANDIDATES[j][1], e - s)
-                            for (s, e), j in zip(segments, path) if j is not None])
+                            for (s, e), j in zip(segments, named) if j is not None])

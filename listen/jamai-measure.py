@@ -5,6 +5,8 @@
 
     --temps <fichier>   écrit les temps détectés (secondes) en JSON, pour jamai-chords-audio.py
     --json              tout en JSON au lieu du rapport
+    --json-out <fichier>  écrit ce JSON dans un fichier (activité, candidats de tempo, temps,
+                        tonalité), en plus du rapport
 
 Numpy seulement. Tout passe par lib/jamai_audio.py, que jamai-chords-audio.py partage.
 
@@ -32,6 +34,7 @@ def main():
     ap.add_argument("fichier")
     ap.add_argument("--temps", help="écrit les temps (secondes) dans ce fichier JSON")
     ap.add_argument("--json", action="store_true")
+    ap.add_argument("--json-out")
     a = ap.parse_args()
 
     try:
@@ -88,8 +91,7 @@ def main():
         with open(a.temps, "w", encoding="utf-8") as fh:
             json.dump({"source": a.fichier, "bpm": round(bpm, 2), "beats": [round(t, 4) for t in beat_times]}, fh)
 
-    if a.json:
-        print(json.dumps({
+    doc = {
             "file": a.fichier, "duration_s": round(dur, 3), "sample_rate": sr,
             "peak": round(float(np.max(np.abs(x))) if len(x) else 0.0, 4),
             "rms": round(float(np.sqrt(np.mean(x ** 2))) if len(x) else 0.0, 5),
@@ -103,7 +105,12 @@ def main():
             "tempo_same_music": [[round(b, 2), round(s, 3)] for b, s in ja.same_music(bpm, cands)],
             "beats": [round(t, 4) for t in beat_times],
             "local_tempo": [[s, e, round(b, 1)] for s, e, b in local],
-        }, ensure_ascii=False, indent=1))
+        }
+    if a.json_out:
+        with open(a.json_out, "w", encoding="utf-8") as fh:
+            json.dump(doc, fh, ensure_ascii=False, indent=1)
+    if a.json:
+        print(json.dumps(doc, ensure_ascii=False, indent=1))
         return
 
     print(f"# {a.fichier}")
@@ -152,6 +159,8 @@ def main():
     print("   " + ' '.join(f"{t:.2f}" for t in beat_times[:48]) + (" …" if len(beat_times) > 48 else ""))
     if a.temps:
         print(f"\n  → {a.temps}")
+    if a.json_out:
+        print(f"  → {a.json_out}")
 
 
 if __name__ == "__main__":
