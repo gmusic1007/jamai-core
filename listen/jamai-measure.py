@@ -100,6 +100,7 @@ def main():
             "key_from_chords": [[n, round(v, 3), c] for v, n, c in by_chords[:4]],
             "key": key, "key_verdict": verdict,
             "tempo_bpm": round(bpm, 2), "tempo_candidates": [[round(b, 2), round(s, 3)] for b, s in cands],
+            "tempo_same_music": [[round(b, 2), round(s, 3)] for b, s in ja.same_music(bpm, cands)],
             "beats": [round(t, 4) for t in beat_times],
             "local_tempo": [[s, e, round(b, 1)] for s, e, b in local],
         }, ensure_ascii=False, indent=1))
@@ -129,11 +130,21 @@ def main():
               + " · ".join(f"{n} {v:.2f}" for v, n, _ in by_chords[:3]))
     print(f"   → {verdict}   (jamai-chords-audio.py la tranche sur la piste séparée)")
     print("\n# tempo (autocorrélation du flux spectral, a priori autour de 120 BPM)")
-    print(f"   retenu : {bpm:.1f} BPM")
-    for b, s in cands:
-        print(f"     {b:6.1f} BPM   force {s:.3f}")
-    print("   Un pic à la moitié ou au double est la même musique comptée autrement : c'est")
-    print("   la carrure qui décide, pas l'outil.")
+    pair = ja.same_music(bpm, cands)
+    if len(pair) > 1:
+        print("   la même musique comptée autrement, la plus forte en tête :")
+        for b, s in pair:
+            print(f"     {b:6.1f} BPM   force {s:.3f}" + ("   ← retenu par l'a priori" if abs(b - bpm) < 0.05 else ""))
+        if abs(pair[0][0] - bpm) >= 0.05:
+            print(f"   ⚠ {pair[0][0]:.1f} BPM est plus fort que le tempo retenu. Les temps écrits sont ceux de"
+                  f" {bpm:.1f} ; pour")
+            print(f"     compter à {pair[0][0]:.1f}, passe bpm {pair[0][0]:.1f} à jamai_grid"
+                  + (" et le double du nombre de temps par mesure à jamai_chords_audio."
+                     if pair[0][0] < bpm else "."))
+        print("   C'est la carrure qui décide, pas l'outil : un changement d'accord tous les 8 temps veut")
+        print("   souvent dire la moitié.")
+    print(f"   retenu : {bpm:.1f} BPM   autres candidats : "
+          + " · ".join(f"{b:.1f} ({s:.3f})" for b, s in cands if all(abs(b - x) >= 0.05 for x, _ in pair)))
     print(f"\n# temps détectés : {len(beat_times)}"
           + (f"   (premier {beat_times[0]:.2f} s, dernier {beat_times[-1]:.2f} s)" if beat_times else ""))
     if local:

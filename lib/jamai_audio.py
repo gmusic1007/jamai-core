@@ -119,7 +119,14 @@ def tempo(env, fps, lo=50, hi=200, prior=120.0):
     often half or double the pulse a musician counts; the prior picks the musician's octave,
     and the candidates are returned so the choice can be contradicted.
 
-    Returns (bpm, [(bpm, strength), …] strongest first)."""
+    The prior can keep a tempo against a STRONGER candidate at half or double: on « Hotel
+    California » 147.4 BPM (strength 0.446) against 73.8 (0.511), the tempo the song is counted
+    in. It is not overruled, because strength does not tell the octave either: the selftest
+    take, written at 120 BPM, has 60 BPM stronger (0.82 against 0.64), with the same harmonic
+    rhythm as « Hotel California » (a chord every 8 beats at the faster tempo). same_music()
+    names the pair, strongest first, so the choice is shown and can be contradicted.
+
+    Returns (bpm, [(bpm, strength), …] by the prior's order)."""
     e = env - env.mean()
     ac = np.correlate(e, e, "full")[len(e) - 1:]
     if ac[0] <= 0:
@@ -150,6 +157,13 @@ def tempo(env, fps, lo=50, hi=200, prior=120.0):
         if len(cands) == 6:
             break
     return (cands[0][0] if cands else 0.0), cands
+
+
+def same_music(bpm, cands):
+    """`bpm` and the candidates at half or double it, the same music counted another way, as
+    [(bpm, strength)] strongest first. One element when there is no such candidate."""
+    pair = [c for c in cands if any(abs(c[0] / bpm - r) <= 0.04 * r for r in (0.5, 1.0, 2.0))]
+    return sorted(pair, key=lambda c: -c[1])
 
 
 def beats(env, fps, bpm, tightness=100.0):
