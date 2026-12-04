@@ -119,7 +119,14 @@ def tempo(env, fps, lo=50, hi=200, prior=120.0):
     often half or double the pulse a musician counts; the prior picks the musician's octave,
     and the candidates are returned so the choice can be contradicted.
 
-    Returns (bpm, [(bpm, strength), …] strongest first)."""
+    The prior can keep a tempo against a STRONGER candidate at half or double: on « Hotel
+    California » 147.4 BPM (strength 0.446) against 73.8 (0.511), the tempo the song is counted
+    in. It is not overruled, because strength does not tell the octave either: the selftest
+    take, written at 120 BPM, has 60 BPM stronger (0.82 against 0.64), with the same harmonic
+    rhythm as « Hotel California » (a chord every 8 beats at the faster tempo). same_music()
+    names the pair, strongest first, so the choice is shown and can be contradicted.
+
+    Returns (bpm, [(bpm, strength), …] by the prior's order)."""
     e = env - env.mean()
     ac = np.correlate(e, e, "full")[len(e) - 1:]
     if ac[0] <= 0:
@@ -150,6 +157,13 @@ def tempo(env, fps, lo=50, hi=200, prior=120.0):
         if len(cands) == 6:
             break
     return (cands[0][0] if cands else 0.0), cands
+
+
+def same_music(bpm, cands):
+    """`bpm` and the candidates at half or double it, the same music counted another way, as
+    [(bpm, strength)] strongest first. One element when there is no such candidate."""
+    pair = [c for c in cands if any(abs(c[0] / bpm - r) <= 0.04 * r for r in (0.5, 1.0, 2.0))]
+    return sorted(pair, key=lambda c: -c[1])
 
 
 def beats(env, fps, bpm, tightness=100.0):
@@ -291,16 +305,23 @@ TEMPLATES = [
     ('dim', (0, 3, 6)),
 ]
 SIMPLE = {'', 'm'}
+# Triads and the dominant seventh: what a grid says first, and what a key is judged on. A sus
+# says neither major nor minor, and Dsus4 holds the three notes of Gsus2: on « Hotel
+# California » 71 % of the roots were right but 62 % with their quality, because of the sus.
+PRIMARY = ('', 'm', '7', 'dim')
 
 
 CANDIDATES = [(r, suf, iv) for suf, iv in TEMPLATES for r in range(12)]
 
 
-def chord_scores(treble, bass, bass_weight=0.6, extension_cost=0.04):
+def chord_scores(treble, bass, bass_weight=0.6, extension_cost=0.04, only=None):
     """One score per entry of CANDIDATES, or None for silence.
 
     score = cosine(treble, template) − 0.3·(treble energy outside the template)
-            + bass_weight · (share of the bass on the root) − extension_cost per note above three"""
+            + bass_weight · (share of the bass on the root) − extension_cost per note above three
+
+    `only`: the chord qualities allowed (PRIMARY for triads and the dominant seventh); the
+    others score −inf."""
     tsum, bsum = float(treble.sum()), float(bass.sum())
     if tsum <= 1e-9:
         return None
@@ -313,7 +334,26 @@ def chord_scores(treble, bass, bass_weight=0.6, extension_cost=0.04):
         g[[(r + i) % 12 for i in iv]] = 1.0
         out[j] = (float(v @ g) / (nv * math.sqrt(len(iv))) - 0.3 * float(v[g == 0].sum())
                   + bass_weight * b[r] - extension_cost * (len(iv) - 3))
+    if only is not None:
+        out[[suf not in only for _, suf, _ in CANDIDATES]] = -np.inf
     return out
+
+
+REDUCE = {'m7': 'm', 'madd9': 'm', 'maj7': '', '6': '', 'add9': '', 'sus4': '', 'sus2': ''}
+
+
+def primary(j):
+    """The triad or dominant seventh that names candidate j: Em7 → Em, G6 → G, Cadd9 → C, and a
+    sus, which has no third, the major triad of its root, the chord it resolves to (Asus4 → A).
+    Returns an index into CANDIDATES."""
+    r, suf, _ = CANDIDATES[j]
+    return j if suf in PRIMARY else index(NAMES[r] + REDUCE.get(suf, ''))
+
+
+def index(name):
+    """The CANDIDATES index of a label such as 'F#m' or 'B7'."""
+    root = name[:2] if len(name) > 1 and name[1] == '#' else name[:1]
+    return CANDIDATES.index(next(c for c in CANDIDATES if c[0] == NAMES.index(root) and c[1] == name[len(root):]))
 
 
 def label(j):
@@ -325,7 +365,7 @@ def force(scores, j):
     """Margin of candidate j over the best candidate with a DIFFERENT root. Two names for one
     root (E and E7) are a nuance; two roots are a doubt. Below 0.03 the tool hesitates."""
     r = CANDIDATES[j][0]
-    other = max(s for k, s in enumerate(scores) if CANDIDATES[k][0] != r)
+    other = max(s for k, s in enumerate(scores) if CANDIDATES[k][0] != r and np.isfinite(s))
     return float(scores[j] - other)
 
 
@@ -393,7 +433,13 @@ def key_from_chords(timeline):
     seconds)]. A minor key counts its own V and V7 (harmonic minor), because a song in E minor
     plays B7, and a Krumhansl profile then hears D# as a stranger and votes for D major.
 
-    Returns [(share, 'E minor'), …] best first."""
+    Two more weights since « Hotel California » (2026-11-28), where every tool missed B minor
+    although F#7 → Bm came back in every loop:
+      - the cadence: the time of the tonic chord reached from its V or V7;
+      - the leading tone: in a minor key, the time of its major V or V7, the chord that holds
+        the raised 7th. Its relative major cannot explain that chord (F#7 in D major).
+
+    Returns [(share, 'E minor', cadences), …] best first."""
     MAJ = {0: ('', 'maj7', '6', 'add9', 'sus2', 'sus4'), 2: ('m', 'm7', 'madd9', 'sus4', 'sus2'),
            4: ('m', 'm7'), 5: ('', 'maj7', '6', 'add9', 'sus2', 'sus4'), 7: ('', '7', 'sus4', 'sus2'),
            9: ('m', 'm7', 'madd9', 'sus4', 'sus2'), 11: ('dim',)}
@@ -401,12 +447,64 @@ def key_from_chords(timeline):
            5: ('m', 'm7', '', '7', 'sus4', 'sus2'), 7: ('m', 'm7', '', '7', 'sus4'),
            8: ('', 'maj7', 'add9'), 10: ('', '7', 'sus4', 'sus2')}
     total = sum(d for _, _, d in timeline) or 1.0
+    runs = []
+    for r, q, d in timeline:
+        if runs and runs[-1][:2] == [r, q]:
+            runs[-1][2] += d
+        else:
+            runs.append([r, q, d])
     out = []
     for t in range(12):
         for name, fn in (('major', MAJ), ('minor', MIN)):
             fit = sum(d for r, q, d in timeline if q in fn.get((r - t) % 12, ()))
             # the tonic chord itself weighs double: a key is where the music comes home
             home = sum(d for r, q, d in timeline if (r - t) % 12 == 0 and q in fn.get(0, ()))
-            out.append(((fit + home) / (2 * total), "%s %s" % (NAMES[t], name)))
+            cad = [b for a, b in zip(runs, runs[1:])
+                   if (a[0] - t) % 12 == 7 and a[1] in ('', '7') and (b[0] - t) % 12 == 0 and b[1] in fn[0]]
+            lead = (sum(d for r, q, d in timeline if (r - t) % 12 == 7 and q in ('', '7'))
+                    if name == 'minor' else 0.0)
+            out.append(((fit + home + sum(b[2] for b in cad) + lead) / (2 * total),
+                        "%s %s" % (NAMES[t], name), len(cad)))
     out.sort(key=lambda z: -z[0])
     return out
+
+
+def relative(a, b):
+    """True when the keys a and b ('D major', 'B minor') are a major and its relative minor."""
+    (ra, ma), (rb, mb) = a.split(), b.split()
+    if ma == mb:
+        return False
+    major, minor = (ra, rb) if ma == 'major' else (rb, ra)
+    return (NAMES.index(major) - NAMES.index(minor)) % 12 == 3
+
+
+def key_decision(krum, by_chords, close=0.1):
+    """One key from the two methods, and the sentence that says how it was decided.
+
+    `krum` is key_profile(), `by_chords` key_from_chords(). A major key and its relative minor
+    within `close` of each other are said to be decided by ear, never chosen in silence.
+    When the methods disagree, the function of the chords wins if it heard the cadence of its
+    key twice or more and leads by `close`: Krumhansl on a mix hears overtones and the bass
+    (A major on « Hotel California »), the cadence F#7 → Bm is the music saying where home is.
+    Returns (key or None, sentence)."""
+    k, (s1, c1, n1), (s2, c2, _) = krum[0][1], by_chords[0], by_chords[1]
+    if relative(c1, c2) and s1 - s2 < close:
+        return None, "%s ou %s : relatif majeur ou mineur, à trancher (%.2f contre %.2f)" % (c1, c2, s1, s2)
+    if k == c1:
+        return c1, "%s : les deux méthodes s'accordent" % c1
+    if n1 >= 2 and s1 - s2 >= close:
+        return c1, ("%s par la fonction des accords (cadence V → I entendue %d fois) ; Krumhansl dit %s"
+                    % (c1, n1, k))
+    return None, "les deux méthodes divergent (%s / %s) : ton oreille tranche" % (k, c1)
+
+
+def function_key(x, sr, segments, smoothing=0.2):
+    """The key by the function of the chords, for a list of (start, end) segments (one per
+    beat): the chord path on every template, each chord named as its triad or dominant
+    seventh (primary()). Returns key_from_chords()."""
+    chroma = [bass_treble(x, sr, s, e) for s, e in segments]
+    rows = [chord_scores(tr, bs) for bs, tr in chroma]
+    path = smooth(rows, smoothing)
+    named = [None if j is None else primary(j) for j in path]
+    return key_from_chords([(CANDIDATES[j][0], CANDIDATES[j][1], e - s)
+                            for (s, e), j in zip(segments, named) if j is not None])

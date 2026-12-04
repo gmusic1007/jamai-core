@@ -321,11 +321,31 @@ check "the listen fixture renders, in stereo" test "$(ffprobe -v error -show_ent
 jamai-measure.py "$LW" --temps "$T/beats.json" --json > "$T/measure.json" 2> "$T/measure.err"
 check "jamai-measure reads a stereo WAV at its length and finds 120 BPM" python3 "$LJ" measure "$T/measure.json" "$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$LW")"
 check "jamai-measure writes the beats for jamai-chords-audio" python3 "$LJ" beats "$T/beats.json"
+check "jamai-measure marks the 32 s of music active and the rendered tail silent" python3 "$LJ" activity "$T/measure.json"
 jamai-chords-audio.py "$LW" --temps "$T/beats.json" --par-temps --json > "$T/chords-audio.json" 2> "$T/chords-audio.err"
 check "jamai-chords-audio hears 90 % of the chord roots through the voice" python3 "$LJ" roots "$T/chords-audio.json" 0.9
 check "jamai-chords-audio writes the grid, 14 bars of 16 at least" python3 "$LJ" grid "$T/chords-audio.json" 14
 check "jamai-chords-audio names E minor, by both methods" python3 "$LJ" key "$T/chords-audio.json"
+jamai-chords-audio.py "$LW" --temps "$T/beats.json" --json-out "$T/chords-out.json" > "$T/chords-out.log" 2>&1
+check "jamai-chords-audio writes a file with one chord per bar, its first grid in triads" python3 "$LJ" triads "$T/chords-out.json"
 check "jamai-chords-audio reads a m4a through ffmpeg" bash -c "ffmpeg -nostdin -v error -y -i '$LW' -c:a aac '$T/take.m4a' && jamai-chords-audio.py '$T/take.m4a' | grep -q 'E minor'"
+python3 "$LJ" make harm "$T/harm.mid" > /dev/null
+jamai-grille.py "$T/harm.mid" --bpm 120 --abc "$T/harm.abc" > "$T/harm.out" 2>&1
+check "jamai-grille writes ^D on each leading tone of E harmonic minor" python3 "$LJ" sign "$T/harm.abc" '^D' 2
+abc2midi "$T/harm.abc" -o "$T/harm-back.mid" > /dev/null 2>&1
+check "its ABC plays the notes it was given, and keeps the D natural a near key holds" python3 "$LJ" same "$T/harm.mid" "$T/harm-back.mid"
+python3 "$LJ" make tie "$T/tie.mid" > /dev/null
+jamai-grille.py "$T/tie.mid" --bpm 120 --abc "$T/tie.abc" > "$T/tie.out" 2>&1
+abc2midi "$T/tie.abc" -o "$T/tie-back.mid" > /dev/null 2>&1
+check "a major key tied with its relative minor is said to be decided by ear" grep -q 'relatif majeur ou mineur, à trancher' "$T/tie.out"
+check "with two keys tied, jamai-grille moves no note and writes the A# ^A" bash -c "grep -q 'aucune note recalée' '$T/tie.out' && python3 '$LJ' sign '$T/tie.abc' '^A' 2 && python3 '$LJ' same '$T/tie.mid' '$T/tie-back.mid'"
+python3 "$LJ" make collide "$T/collide.mid" > /dev/null
+jamai-grille.py "$T/collide.mid" --bpm 120 --grille "4/4 · croche" --abc "$T/collide.abc" --brut > "$T/collide.out" 2>&1
+abc2midi "$T/collide.abc" -o "$T/collide-back.mid" > /dev/null 2>&1
+check "two attacks in one unit keep the louder and push nothing: 4 bars, 32 notes" bash -c "python3 '$LJ' bars '$T/collide.abc' 4 && python3 '$LJ' same '$T/harm.mid' '$T/collide-back.mid' && grep -q '32/64 attaques' '$T/collide.out'"
+check "jamai-paroles marks a looping pass at the head of its result" python3 "$LJ" lyrics loop
+check "jamai-paroles marks nothing on a clean pass" python3 "$LJ" lyrics clean
+check "jamai-melodie merges a sung glide into its note and names an octave jump" python3 "$LJ" melody
 check "listen-setup --dry-run names its three steps and installs nothing" bash -c "JAMAI_LISTEN_VENV='$T/listen-venv' jamai listen-setup --dry-run | grep -q 'nothing done' && test ! -e '$T/listen-venv'"
 check "doctor reports the optional listening libraries" grep -q 'listen+' "$T/doctor.log"
 if python3 -c 'import faster_whisper' 2>/dev/null; then
@@ -350,6 +370,7 @@ printf '%s\n' \
   '{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"musescore_live","arguments":{"action":"addDynamic","params":{"dynamic":"f"}}}}' \
   '{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"jamai_measure","arguments":{"path":"'"$LW"'"}}}' \
   '{"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"jamai_chords_audio","arguments":{"path":"'"$LW"'","beats_path":"'"$T/beats.json"'"}}}' \
+  '{"jsonrpc":"2.0","id":13,"method":"tools/call","params":{"name":"jamai_grid","arguments":{"path":"'"$T/harm.mid"'","bpm":120,"abc_out":"'"$T/mcp-harm.abc"'","author":"A test person"}}}' \
   | jamai-mcp > "$T/mcp.out" 2> "$T/mcp.err"
 check "mcp answers initialize" bash -c "sed -n 1p '$T/mcp.out' | jq -e '.result.serverInfo.name == \"jamai-core\"'"
 check "mcp lists 22 tools" bash -c "sed -n 2p '$T/mcp.out' | jq -e '.result.tools | length == 22'"
@@ -365,7 +386,8 @@ check "the plugin answers every action the agent tool offers" bash -c "for a in 
 check "mcp measures a recording" bash -c "sed -n 11p '$T/mcp.out' | jq -e '.result.isError == false and (.result.content[0].text | test(\"120.0 BPM\"))'"
 check "mcp names the chords and key of a recording" bash -c "sed -n 12p '$T/mcp.out' | jq -e '.result.isError == false and (.result.content[0].text | test(\"E minor\"))'"
 check "mcp tells an agent to listen with its tools before writing a script" bash -c "sed -n 1p '$T/mcp.out' | jq -e '.result.instructions | test(\"jamai_measure\")'"
-check "a notification gets no answer" test "$(wc -l < "$T/mcp.out")" -eq 12
+check "mcp grid advice names jamai_render, and the score carries the author given" bash -c "sed -n 13p '$T/mcp.out' | jq -e '.result.content[0].text | test(\"jamai_render\") and (test(\"abcm2ps\") | not)' && grep -q '^C:A test person' '$T/mcp-harm.abc'"
+check "a notification gets no answer" test "$(wc -l < "$T/mcp.out")" -eq 13
 
 echo "── suno"
 check "jamai-suno answers --help through its link" bash -c "jamai-suno --help | grep -q 'prepare,generate,tools,login,status'"

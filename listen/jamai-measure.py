@@ -5,6 +5,8 @@
 
     --temps <fichier>   écrit les temps détectés (secondes) en JSON, pour jamai-chords-audio.py
     --json              tout en JSON au lieu du rapport
+    --json-out <fichier>  écrit ce JSON dans un fichier (activité, candidats de tempo, temps,
+                        tonalité), en plus du rapport
 
 Numpy seulement. Tout passe par lib/jamai_audio.py, que jamai-chords-audio.py partage.
 
@@ -32,6 +34,7 @@ def main():
     ap.add_argument("fichier")
     ap.add_argument("--temps", help="écrit les temps (secondes) dans ce fichier JSON")
     ap.add_argument("--json", action="store_true")
+    ap.add_argument("--json-out")
     a = ap.parse_args()
 
     try:
@@ -41,11 +44,25 @@ def main():
     dur = len(x) / sr
 
     # ── enveloppe RMS par 100 ms : où ça joue, où c'est silencieux
+    # Le plancher est RELATIF AU MORCEAU : 30 dB sous son niveau médian. La première version
+    # supposait des silences (actif = 12 dB au-dessus du 10e centile) : une prise jouée d'un bout
+    # à l'autre n'en a pas, et « Monde immonde » sortait 2 segments actifs de 0,4 s sur 140 s
+    # de musique ; sur « Hotel California » toute l'intro à la 12 cordes (0 à 55 s, 11 dB sous
+    # la médiane) était marquée silencieuse. Un trou de moins de 0,3 s n'est pas un silence.
     hop = sr // 10
     env_rms = np.array([np.sqrt(np.mean(x[i:i + hop] ** 2)) for i in range(0, max(len(x) - hop, 1), hop)])
     db = 20 * np.log10(env_rms + 1e-9)
-    floor = float(np.percentile(db, 10)) if len(db) else -90.0
-    active = db > floor + 12
+    median_db = float(np.median(db)) if len(db) else -90.0
+    floor = median_db - 30.0
+    active = db > floor
+    gap = None
+    for i, act in enumerate(list(active) + [True]):
+        if not act and gap is None:
+            gap = i
+        elif act and gap is not None:
+            if 0 < gap and i < len(active) and i - gap < 3:
+                active[gap:i] = True
+            gap = None
     segs, on = [], None
     for i, act in enumerate(active):
         if act and on is None:
@@ -56,6 +73,8 @@ def main():
             on = None
     if on is not None:
         segs.append((on / 10, len(active) / 10))
+    played = sum(e - s for s, e in segs)
+    throughout = bool(segs) and played >= 0.95 * dur and len(segs) <= 2
 
     # ── timbre, sur la prise entière
     p_sum = None
@@ -78,33 +97,49 @@ def main():
     beat_times = ja.beats(env, fps, bpm)
     local = ja.local_tempi(beat_times)
     keys = ja.key_profile(pc)
+    # Krumhansl alone hears overtones and the bass: A major on « Hotel California », whose
+    # F#7 → Bm comes back in every loop. The function of the chords, beat by beat, hears it.
+    segs_b = list(zip(beat_times, beat_times[1:]))
+    by_chords = ja.function_key(x, sr, segs_b) if len(segs_b) >= 4 else []
+    key, verdict = ja.key_decision(keys, by_chords) if len(by_chords) > 1 else (keys[0][1], "Krumhansl seul")
 
     if a.temps:
         with open(a.temps, "w", encoding="utf-8") as fh:
             json.dump({"source": a.fichier, "bpm": round(bpm, 2), "beats": [round(t, 4) for t in beat_times]}, fh)
 
-    if a.json:
-        print(json.dumps({
+    doc = {
             "file": a.fichier, "duration_s": round(dur, 3), "sample_rate": sr,
             "peak": round(float(np.max(np.abs(x))) if len(x) else 0.0, 4),
             "rms": round(float(np.sqrt(np.mean(x ** 2))) if len(x) else 0.0, 5),
-            "active_segments": [[s, e] for s, e in segs],
+            "active_segments": [[s, e] for s, e in segs], "silence_floor_db": round(floor, 1),
+            "played_throughout": throughout,
             "centroid_hz": round(centroid), "bands_percent": [[lo, hi, round(s, 2)] for lo, hi, s in band_share],
             "pitch_classes_percent": {ja.FR[k]: round(100 * float(pc[k]), 2) for k in range(12)},
             "key_profile": [[n, round(r, 3)] for r, n, *_ in keys[:4]],
+            "key_from_chords": [[n, round(v, 3), c] for v, n, c in by_chords[:4]],
+            "key": key, "key_verdict": verdict,
             "tempo_bpm": round(bpm, 2), "tempo_candidates": [[round(b, 2), round(s, 3)] for b, s in cands],
+            "tempo_same_music": [[round(b, 2), round(s, 3)] for b, s in ja.same_music(bpm, cands)],
             "beats": [round(t, 4) for t in beat_times],
             "local_tempo": [[s, e, round(b, 1)] for s, e, b in local],
-        }, ensure_ascii=False, indent=1))
+        }
+    if a.json_out:
+        with open(a.json_out, "w", encoding="utf-8") as fh:
+            json.dump(doc, fh, ensure_ascii=False, indent=1)
+    if a.json:
+        print(json.dumps(doc, ensure_ascii=False, indent=1))
         return
 
     print(f"# {a.fichier}")
     print(f"durée      : {dur:.2f} s   lu à {sr} Hz, mono")
     print(f"pic        : {np.max(np.abs(x)):.4f}   RMS global : {np.sqrt(np.mean(x ** 2)):.5f}")
-    print(f"\n# enveloppe (100 ms/case), plancher={floor:.1f} dB")
-    print(f"segments actifs (>0,3 s) : {len(segs)}")
-    for s, e in segs[:40]:
-        print(f"   {s:6.1f} → {e:6.1f} s   ({e - s:.1f} s)")
+    print(f"\n# enveloppe (100 ms/case), silence sous {floor:.1f} dB (médiane {median_db:.1f} dB − 30)")
+    if throughout:
+        print(f"joué d'un bout à l'autre : {played:.1f} s sur {dur:.1f}, aucun silence de plus de 0,3 s")
+    else:
+        print(f"segments actifs (>0,3 s) : {len(segs)}, {played:.1f} s joués sur {dur:.1f}")
+        for s, e in segs[:40]:
+            print(f"   {s:6.1f} → {e:6.1f} s   ({e - s:.1f} s)")
     sym = ''.join('#' if act else '.' for act in active)
     print("\n# carte temporelle, 1 caractère = 100 ms")
     for i in range(0, len(sym), 100):
@@ -116,14 +151,27 @@ def main():
     for k in np.argsort(-pc):
         print(f"   {ja.FR[k]:4s} {100 * pc[k]:5.2f} %  {'█' * int(pc[k] * 200)}")
     print("   tonalité qu'il suggère (Krumhansl) : "
-          + " · ".join(f"{n} {r:+.3f}" for r, n, *_ in keys[:3])
-          + "   — jamai-chords-audio.py la tranche avec les accords")
+          + " · ".join(f"{n} {r:+.3f}" for r, n, *_ in keys[:3]))
+    if by_chords:
+        print("   fonction des accords, temps par temps : "
+              + " · ".join(f"{n} {v:.2f}" for v, n, _ in by_chords[:3]))
+    print(f"   → {verdict}   (jamai-chords-audio.py la tranche sur la piste séparée)")
     print("\n# tempo (autocorrélation du flux spectral, a priori autour de 120 BPM)")
-    print(f"   retenu : {bpm:.1f} BPM")
-    for b, s in cands:
-        print(f"     {b:6.1f} BPM   force {s:.3f}")
-    print("   Un pic à la moitié ou au double est la même musique comptée autrement : c'est")
-    print("   la carrure qui décide, pas l'outil.")
+    pair = ja.same_music(bpm, cands)
+    if len(pair) > 1:
+        print("   la même musique comptée autrement, la plus forte en tête :")
+        for b, s in pair:
+            print(f"     {b:6.1f} BPM   force {s:.3f}" + ("   ← retenu par l'a priori" if abs(b - bpm) < 0.05 else ""))
+        if abs(pair[0][0] - bpm) >= 0.05:
+            print(f"   ⚠ {pair[0][0]:.1f} BPM est plus fort que le tempo retenu. Les temps écrits sont ceux de"
+                  f" {bpm:.1f} ; pour")
+            print(f"     compter à {pair[0][0]:.1f}, passe bpm {pair[0][0]:.1f} à jamai_grid"
+                  + (" et le double du nombre de temps par mesure à jamai_chords_audio."
+                     if pair[0][0] < bpm else "."))
+        print("   C'est la carrure qui décide, pas l'outil : un changement d'accord tous les 8 temps veut")
+        print("   souvent dire la moitié.")
+    print(f"   retenu : {bpm:.1f} BPM   autres candidats : "
+          + " · ".join(f"{b:.1f} ({s:.3f})" for b, s in cands if all(abs(b - x) >= 0.05 for x, _ in pair)))
     print(f"\n# temps détectés : {len(beat_times)}"
           + (f"   (premier {beat_times[0]:.2f} s, dernier {beat_times[-1]:.2f} s)" if beat_times else ""))
     if local:
@@ -131,6 +179,8 @@ def main():
     print("   " + ' '.join(f"{t:.2f}" for t in beat_times[:48]) + (" …" if len(beat_times) > 48 else ""))
     if a.temps:
         print(f"\n  → {a.temps}")
+    if a.json_out:
+        print(f"  → {a.json_out}")
 
 
 if __name__ == "__main__":

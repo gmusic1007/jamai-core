@@ -34,7 +34,9 @@ except OSError:
 
 def run(args, stdin=None, timeout=300):
     try:
-        done = subprocess.run(args, input=stdin, capture_output=True, text=True, timeout=timeout)
+        # JAMAI_VIA_MCP: a tool's advice then names the MCP tools, not the terminal commands.
+        done = subprocess.run(args, input=stdin, capture_output=True, text=True, timeout=timeout,
+                              env=dict(os.environ, JAMAI_VIA_MCP="1"))
     except subprocess.TimeoutExpired:
         return "timed out after %d s: %s" % (timeout, " ".join(args)), True
     except OSError as exc:
@@ -83,6 +85,8 @@ def t_measure(a):
     args = py("listen/jamai-measure.py") + [str(a["path"])]
     if a.get("beats_out"):
         args += ["--temps", str(a["beats_out"])]
+    if a.get("json_out"):
+        args += ["--json-out", str(a["json_out"])]
     if a.get("json"):
         args.append("--json")
     return run(args)
@@ -91,7 +95,8 @@ def t_measure(a):
 def t_chords_audio(a):
     args = py("listen/jamai-chords-audio.py") + [str(a["path"])]
     for key, flag in (("beats_path", "--temps"), ("window", "--fenetre"), ("beats_per_bar", "--temps-par-mesure"),
-                      ("smoothing", "--lissage"), ("start", "--debut"), ("end", "--fin")):
+                      ("smoothing", "--lissage"), ("start", "--debut"), ("end", "--fin"),
+                      ("first_bar", "--premiere-barre"), ("json_out", "--json-out")):
         if a.get(key) is not None:
             args += [flag, str(a[key])]
     if a.get("per_beat"):
@@ -104,7 +109,9 @@ def t_chords_audio(a):
 def t_grid(a):
     args = py("listen/jamai-grille.py") + [str(a["path"])]
     for key, flag in (("key", "--tonalite"), ("grid", "--grille"), ("pickup", "--levee"), ("abc_out", "--abc"),
-                      ("title", "--titre"), ("bpm", "--bpm")):
+                      ("title", "--titre"), ("bpm", "--bpm"), ("beats_path", "--temps"),
+                      ("first_bar", "--premiere-barre"), ("chords_path", "--accords"),
+                      ("json_out", "--json-out"), ("author", "--auteur")):
         if a.get(key) is not None:
             args += [flag, str(a[key])]
     if a.get("json"):
@@ -138,8 +145,9 @@ def t_separate(a):
 def t_melody(a):
     args = py("listen/jamai-melodie.py") + [str(a["path"])]
     for key, flag in (("method", "--methode"), ("mid_out", "--mid"), ("json_out", "--json"),
-                      ("fmin", "--fmin"), ("fmax", "--fmax")):
-        if a.get(key):
+                      ("fmin", "--fmin"), ("fmax", "--fmax"), ("start", "--debut"), ("end", "--fin"),
+                      ("glide", "--glisse")):
+        if a.get(key) is not None and a.get(key) != "":
             args += [flag, str(a[key])]
     if a.get("one_voice"):
         args.append("--une-voix")
@@ -306,9 +314,12 @@ TOOLS = [
      "Numpy only: works on every install.",
      schema({"path": dict(STR, description="The recording."),
              "beats_out": dict(STR, description="Write the beats (seconds) to this JSON file."),
+             "json_out": dict(STR, description="Write everything (activity, tempo candidates, beats, key) to "
+                              "this JSON file, besides the report."),
              "json": dict(BOOL, description="Everything as JSON.")}, ["path"]), t_measure),
     ("jamai_chords_audio", "LISTEN, step 2: the chords of a recording beat by beat, merged into chord changes, a "
-     "bar grid (| Em | Em | B7 | B7 |) with its pickup and any irregular bar, and the key decided two ways "
+     "bar grid in triads and dominant sevenths (| Em | Em | B7 | B7 |), then the same grid with the extensions it "
+     "proposes (sus, add9, maj7, 6) to check by ear, its pickup and any irregular bar, and the key decided two ways "
      "(Krumhansl on bass and treble, and the function of the chords). Reads the bass apart from the chord, so G6 "
      "and Em7 are told apart by their bass. Most reliable on the accompaniment stem of jamai_separate: on a live "
      "take, 73 % of chord roots right on the stem and 68 % on the mix; the grid found 20 of 35 reference bar lines "
@@ -319,7 +330,12 @@ TOOLS = [
              "beats_per_bar": dict(INT, description="Default 4; 3 for a waltz."),
              "smoothing": {"type": "number", "description": "Cost of a chord change. Default 0.2; 0 = each beat alone."},
              "start": {"type": "number"}, "end": {"type": "number"},
+             "first_bar": {"type": "number", "description": "Impose bar 1 at the beat nearest this time (s); "
+                           "the bars before it are the introduction."},
              "per_beat": dict(BOOL, description="Also one line per beat."),
+             "json_out": dict(STR, description="Write the result to this JSON file, with one chord per bar (the "
+                              "one that covers most of it, as a triad and with its extension): jamai_grid "
+                              "chords_path reads it."),
              "json": dict(BOOL, description="Everything as JSON.")}, ["path"]), t_chords_audio),
     ("jamai_grid", "LISTEN, step 4, BEFORE writing a score: measure which bar grid (4/4, 6/8, 3/4…) a melody "
      "fits, its pickup and its key, from a MIDI file (best: the one jamai_melody writes with one_voice) or a "
@@ -331,13 +347,23 @@ TOOLS = [
              "grid": dict(STR, description="Impose the grid: « 4/4 · croche », « 6/8 · croche »…"),
              "pickup": dict(INT, description="Impose the pickup, in grid units."),
              "bpm": {"type": "number", "description": "Impose the pulse: the tempo from jamai_measure."},
+             "beats_path": dict(STR, description="Beats JSON from jamai_measure beats_out: each onset is placed on "
+                                "the beats heard. Better than bpm on a live take."),
+             "first_bar": {"type": "number", "description": "Impose where bar 1 falls (s), e.g. first_bar_s of "
+                           "jamai_chords_audio. Without it, the tool says when it cannot tell beat 1."},
+             "chords_path": dict(STR, description="JSON of jamai_chords_audio: its first bar, and its chord changes "
+                                 "to break a tie between two grids (4/4 and 3/4)."),
              "abc_out": dict(STR, description="Write the ABC score here."),
+             "json_out": dict(STR, description="Write the tables of grids and pickups to this JSON file."),
+             "author": dict(STR, description="The C: line of the score: who played, who transcribed. "
+                            "Without it the score has no C: line."),
              "title": STR, "json": BOOL}, ["path"]), t_grid),
     ("jamai_separate", "LISTEN, step 0 for a song: separate the voice from the accompaniment with Demucs, "
      "writing voix.wav and accompagnement.wav (four_stems: voix, batterie, basse, autre). Do it before "
      "jamai_melody (a melody under a guitar is lost: 12 % of note onsets instead of 70 %) and before "
      "jamai_chords_audio on a song with singing. Needs `jamai listen-setup` once; jamai_doctor says if it is "
-     "there. Runs on the CPU by default (a few minutes per song): pass device cuda only when the person said "
+     "there. Runs on the CPU by default, 3 to 5 minutes per minute of music (measured: 11.5 min for 140 s, "
+     "20.6 min for 391 s): pass device cuda only when the person said "
      "the GPU is free.",
      schema({"path": dict(STR, description="The recording (wav, m4a, mp3, mp4)."),
              "out": dict(STR, description="Output folder. Default: <recording>-pistes/ beside it."),
@@ -345,7 +371,10 @@ TOOLS = [
              "device": {"type": "string", "enum": ["cpu", "cuda"]},
              "four_stems": BOOL}, ["path"]), t_separate),
     ("jamai_lyrics", "LISTEN: the lyrics of a recording with faster-whisper, phrase by phrase and word by word, "
-     "with times and confidence (lp below -0.8 is doubtful). For a song: run it on voix.wav from "
+     "with times and confidence. The head of the result says when a pass is degenerate (a line in a loop, the "
+     "prompt, credits Whisper invents such as « Thank you. ») and how many lines are doubtful; each doubtful line "
+     "says why (unsure words, too short for its words, lp below -0.8, a repeat of an earlier line). Never keep a "
+     "pass marked degenerate as it is. For a song: run it on voix.wav from "
      "jamai_separate and again on the mix, with and without condition, with a prompt holding the title; keep "
      "a line only when the passes agree and mark the others [uncertain] with their time, never complete a "
      "line no pass hears. language fr for a French song; leave it empty for speech that mixes languages. "
@@ -362,14 +391,23 @@ TOOLS = [
      "basic-pitch (default) or pyin, and with mid_out a MIDI file ready for jamai_grid. Give it voix.wav from "
      "jamai_separate. Measured on a line with known notes: basic-pitch 0.70 onset F1 and 0.99 pitch, pyin 0.64 "
      "and 0.90; the same line under a guitar 0.12, and separated first by jamai_separate 0.44. It warns when the "
-     "track holds more than one note at a time. Needs `jamai listen-setup` once.",
+     "track holds more than one note at a time, and when the line jumps more than an octave from one note to the "
+     "next (two singers in one line: separate them with fmin and fmax). A short note a semitone under the next "
+     "one is a sung glide and is merged into it. Needs `jamai listen-setup` once.",
      schema({"path": dict(STR, description="A separated voice or solo line."),
              "method": {"type": "string", "enum": ["basic-pitch", "pyin"]},
              "mid_out": dict(STR, description="Write the line as MIDI here."),
              "json_out": dict(STR, description="Write the notes as JSON here."),
              "one_voice": dict(BOOL, description="Keep one note at a time, the loudest: what jamai_grid expects, "
                                "at the cost of onsets (0.55 instead of 0.70 on the solo line)."),
-             "fmin": {"type": "number"}, "fmax": {"type": "number"}}, ["path"]), t_melody),
+             "fmin": {"type": "number", "description": "Lowest pitch sought, Hz (default 80), for both methods. "
+                      "With fmax, the way to keep one of two voices: 280 for a voice from about D4 up."},
+             "fmax": {"type": "number", "description": "Highest pitch sought, Hz (default 1000)."},
+             "start": {"type": "number", "description": "Only from this time (s): the outro, or the singing "
+                       "without the notes before it. Times stay those of the recording."},
+             "end": {"type": "number", "description": "Only up to this time (s)."},
+             "glide": {"type": "number", "description": "Merge a note shorter than this (s, default 0.22) a "
+                       "semitone under the next one into it; 0 keeps every note."}}, ["path"]), t_melody),
     ("jamai_tab", "Draw a six-line guitar tablature (PNG) from one voice of an ABC file.",
      schema({"abc_path": STR, "voice": dict(INT, description="Voice number, default 1."),
              "out": dict(STR, description="Output PNG path.")}, ["abc_path"]), t_tab),

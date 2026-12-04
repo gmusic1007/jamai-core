@@ -22,9 +22,18 @@ réponse : l'outil affiche le tableau et dit laquelle il retient, et pourquoi.
     --grille <nom>     impose la grille au lieu de la retenir (« 6/8 croche »)
     --levee <n>        impose la levée en unités de grille
     --bpm <n>          impose le pouls, mesuré par jamai-measure.py sur la prise entière
+    --temps <json>     les temps de jamai-measure.py --temps : le pouls ET la place de chaque
+                       attaque se mesurent sur les temps entendus, pas depuis la première note
+    --premiere-barre <s>  impose la barre de la mesure 1 (celle de jamai-chords-audio.py) : les
+                       barres tombent à partir d'elle, la levée s'en déduit
+    --accords <json>   la sortie --json de jamai-chords-audio.py : sa première barre, et ses
+                       changements d'accords pour départager deux grilles égales (4/4 et 3/4)
     --abc <fichier>    écrit la partition (sinon : analyse seulement)
     --titre <texte>    titre de la partition
+    --auteur <texte>   la ligne C: de la partition, qui a joué et qui a relevé (« Gérico Tremblay
+                       et Kimberley Bédard la prise · JamAI le relevé ») ; sans elle, pas de C:
     --json             sort tout en JSON
+    --json-out <fichier>  écrit ce JSON (tableaux des grilles et des levées) dans un fichier
 
 L'outil REFUSE d'écrire un ABC portant une valeur non notable. C'est voulu :
 5/8 et 7/8 n'existent pas, abcm2ps les grave à trois points, et personne ne
@@ -121,7 +130,7 @@ def relever_midi(chemin):
             # PIÈGE 7 : la colonne « temps » est en NOIRES, pas en secondes.
             notes.append({'deb': float(p[1]) * 60.0 / tempo,
                           'duree': float(p[2]) * 60.0 / tempo,
-                          'midi': float(p[4])})
+                          'midi': float(p[4]), 'force': int(p[7]) / 127})
     return notes
 
 
@@ -217,7 +226,35 @@ GRILLES = [
 ]
 
 
-def comparer(phr, pouls_candidats):
+class Temps:
+    """Les temps mesurés par jamai-measure.py (--temps), pour placer une note en temps ABSOLU :
+    son indice de temps, fractionnaire, interpolé entre les deux temps qui l'entourent. Une
+    prise live ne garde pas un tempo fixe (126 à 129 BPM sur « Monde immonde ») : une grille
+    tirée d'un seul pouls dérive, une grille posée sur les temps entendus ne dérive pas."""
+
+    def __init__(self, beats):
+        self.b = sorted(beats)
+        if len(self.b) < 2:
+            raise ValueError("il faut au moins deux temps")
+
+    def pouls(self):
+        d = sorted(y - x for x, y in zip(self.b, self.b[1:]))
+        return d[len(d) // 2]
+
+    def indice(self, t):
+        b = self.b
+        if t <= b[0]:
+            return (t - b[0]) / (b[1] - b[0])
+        if t >= b[-1]:
+            return len(b) - 1 + (t - b[-1]) / (b[-1] - b[-2])
+        lo, hi = 0, len(b) - 1
+        while hi - lo > 1:
+            mid = (lo + hi) // 2
+            lo, hi = (mid, hi) if b[mid] <= t else (lo, mid)
+        return lo + (t - b[lo]) / (b[hi] - b[lo])
+
+
+def comparer(phr, pouls_candidats, temps=None):
     """Le tableau que Jerry a demandé : chaque grille jugée sur trois axes.
 
     - erreur médiane : de combien chaque attaque doit bouger pour tomber sur la
@@ -228,6 +265,14 @@ def comparer(phr, pouls_candidats):
     - valeurs distinctes : combien de durées différentes le lecteur doit
       décoder. C'est le chiffre que son œil a vu avant moi. Six valeurs = une
       partition dont il a dit qu'un musicien rirait.
+
+    Sans les temps, chaque phrase se mesure depuis sa première note. Avec eux
+    (`temps`), chaque attaque se mesure sur les temps entendus.
+
+    Rend (lignes, retenue, égales) : les égales sont les grilles que le tableau
+    ne distingue pas de la retenue. Sur « Monde immonde », 4/4 et 3/4 en
+    croches sortaient identiques (52 ms, 5 valeurs, 91 %) et l'ordre du tableau
+    décidait en silence : le tableau mesure la SOUS-DIVISION, pas la mesure.
     """
     lignes = []
     for p in pouls_candidats:
@@ -237,16 +282,20 @@ def comparer(phr, pouls_candidats):
             continue
         errs, sil, span, vals = [], 0, 0, []
         for ph in phr:
-            t0 = ph[0]['deb']
-            g = [(round((n['deb'] - t0) / U), max(1, round(n['duree'] / U))) for n in ph]
-            errs += [abs((n['deb'] - t0) / U - round((n['deb'] - t0) / U)) * U * 1000 for n in ph]
+            if temps:
+                u = [temps.indice(n['deb']) * div for n in ph]
+            else:
+                u = [(n['deb'] - ph[0]['deb']) / U for n in ph]
+            g = [(round(x), max(1, round(n['duree'] / U))) for x, n in zip(u, ph)]
+            errs += [abs(x - round(x)) * U * 1000 for x in u]
             vals += [v for _, v in g]
-            s = g[-1][0] + g[-1][1]
+            s = g[-1][0] + g[-1][1] - g[0][0]
             occ = sum(min(g[k][1], (g[k + 1][0] - g[k][0]) if k + 1 < len(g) else g[k][1])
                       for k in range(len(g)))
             span += s; sil += s - occ
         errs.sort()
         lignes.append({'nom': f"{nom} · pouls {p:.2f}s", 'mesure': mes, 'par_mesure': par_mes, 'unite': U, 'L': L,
+                       'pouls': p, 'div': div, 'temps_par_mesure': par_mes // div,
                        'err_ms': errs[len(errs) // 2] if errs else 0,
                        'silence': 100 * sil / span if span else 0,
                        'valeurs': len(set(vals)),
@@ -256,10 +305,55 @@ def comparer(phr, pouls_candidats):
     # garde-fou qui l'empêche de tout écraser.
     ok = [l for l in lignes if l['err_ms'] <= 100] or lignes
     ok.sort(key=lambda l: (l['valeurs'], l['err_ms']))
-    return lignes, ok[0]
+    cle = lambda l: (l['valeurs'], round(l['err_ms']), round(l['silence'], 1), round(l['part_unite']))
+    egales = [l for l in ok if cle(l) == cle(ok[0])]
+    return lignes, ok[0], egales
 
 
-def levee(phr, U, par_mes, forts):
+def periode_accords(accords, pouls):
+    """La part des changements d'accords qui tombent sur une barre, pour chaque
+    nombre de temps par mesure, dans la meilleure phase. `accords` est le JSON de
+    jamai-chords-audio.py ; ses temps sont convertis au pouls de la grille."""
+    ch = [c for c in accords.get('chords', []) if c.get('chord')]
+    if len(ch) < 3 or accords.get('unit') != 'temps':
+        return {}
+    ratio = 1.0
+    if accords.get('tempo_bpm'):
+        ratio = (60.0 / pouls) / accords['tempo_bpm']          # temps de la grille par temps des accords
+    pos, t = [], 0.0
+    for c in accords['chords']:
+        pos.append(round(t))
+        t += c['n'] * ratio
+    out = {}
+    for n in (2, 3, 4):
+        out[n] = max(sum(1 for x in pos if x % n == ph) for ph in range(n)) / len(pos)
+    return out
+
+
+def departager(egales, accords):
+    """Entre des grilles égales au tableau, la mesure se tranche par la période
+    des changements d'accords. Une mesure courte reçoit toujours au moins autant
+    de changements sur ses barres qu'une mesure qui en est le multiple (2/4 et
+    4/4) : la plus longue l'emporte à 90 % près. Rend (grille, explication)."""
+    if len(egales) < 2:
+        return egales[0], ''
+    noms = ' et '.join(l['nom'].split(' · pouls')[0] for l in egales)
+    if not accords:
+        return egales[0], (f"égalité entre {noms} : le tableau mesure la sous-division, pas la "
+                           f"mesure. Donne les accords (jamai_chords_audio) pour départager, ou "
+                           f"impose la grille à l'oreille. Gardée faute de mieux : {egales[0]['nom']}")
+    part = periode_accords(accords, egales[0]['pouls'])
+    if not part:
+        return egales[0], f"égalité entre {noms}, et trop peu d'accords pour départager"
+    best = max(part.get(l['temps_par_mesure'], 0) for l in egales)
+    cand = [l for l in egales if part.get(l['temps_par_mesure'], 0) >= 0.9 * best]
+    choix = max(cand, key=lambda l: l['temps_par_mesure'])
+    detail = ' · '.join(f"{n} temps {100 * v:.0f} %" for n, v in sorted(part.items()))
+    return choix, (f"égalité entre {noms}, départagée par les changements d'accords sur les barres "
+                   f"({detail}) : {choix['nom']}")
+
+
+def levee(unites, par_mes, forts):
     # forts = l'écart entre deux TEMPS, pas entre deux unités. En 4/4 écrit en
     # croches il y a 4 temps de 2 croches ; en 6/8 deux temps de 3. Le premier
     # essai comptait un temps toutes les 2 unités en 4/4, donc la moitié de la
@@ -268,21 +362,23 @@ def levee(phr, U, par_mes, forts):
     quatrième temps ? » — sa question du 7 septembre. Elle se répond en
     comptant : pour chaque décalage possible, combien d'attaques tombent sur un
     temps fort. On rend le meilleur, et le compte de chacun pour qu'il puisse
-    contredire."""
+    contredire.
+
+    `unites` : la place de chaque attaque, en unités, depuis la première note,
+    telle que la partition l'écrira. La première version recomptait chaque
+    phrase depuis sa première note : la levée mesurée n'était pas celle écrite.
+
+    Ce compte ne distingue qu'un temps d'un contretemps : sur « Monde immonde »
+    les levées 0, 2, 4 et 6 faisaient toutes 183. Rend aussi les égales : dans
+    ce cas la mesure 1 n'est pas mesurée, il faut la première barre de
+    jamai-chords-audio.py (--premiere-barre)."""
     scores = []
     for off in range(par_mes):
-        n = 0
-        for ph in phr:
-            t0 = ph[0]['deb']
-            for x in ph:
-                pos = round((x['deb'] - t0) / U) + off
-                if pos % forts == 0:
-                    n += 1
-        scores.append((n, off))
-    total = sum(len(p) for p in phr)
+        scores.append((sum(1 for u in unites if (round(u) + off) % forts == 0), off))
     scores.sort(key=lambda s: (-s[0], s[1]))
-    return scores[0][1], [{'levee': o, 'sur_temps': n, 'sur': total} for n, o in
-                          sorted(scores, key=lambda s: s[1])]
+    egales = [o for n, o in scores if n == scores[0][0]]
+    return scores[0][1], [{'levee': o, 'sur_temps': n, 'sur': len(unites)} for n, o in
+                          sorted(scores, key=lambda s: s[1])], egales
 
 
 # ────────────────────────────────────────────────────────────────── écrire l'ABC
@@ -315,59 +411,219 @@ def morceaux(p, L, note, ternaire):
     return out
 
 
-def nom_abc(midi, degres):
-    """Avec la bonne armure, chaque degré s'écrit LETTRE NUE. Une partition sans
-    altération dans le corps se lit d'un coup d'œil ; la même en dièses partout
-    est illisible même quand le MIDI est juste."""
-    cls = NOMS[int(round(midi)) % 12]
-    base = cls.rstrip('#')
-    lettre = FR2ABC[base]
-    alt = ''
-    if cls not in degres:
-        alt = '^' if cls.endswith('#') else '='
-        lettre = FR2ABC[base]
-    o = int(round(midi)) // 12 - 1
-    if o < 4:
-        return alt + lettre + ',' * (4 - o)
-    if o == 4:
-        return alt + lettre
-    return alt + lettre.lower() + "'" * (o - 5)
+def armure(tonalite):
+    """L'armure ÉCRITE, en ABC (« Em », « Bbm »).
+
+    ARMURE PRATIQUE, pas théorique. « la# mineur » demande sept dièses et ne
+    s'écrit jamais : c'est si bémol mineur, cinq bémols. Un lecteur à qui on
+    tend du la# mineur rit avant d'avoir lu la première note."""
+    BEMOLS = {'do#': 'Db', 'ré#': 'Eb', 'fa#': 'Gb', 'sol#': 'Ab', 'la#': 'Bb'}
+    EXOTIQUE_MAJ = {'do#', 'ré#', 'sol#', 'la#'}
+    EXOTIQUE_MIN = {'ré#', 'sol#', 'la#'}
+    tonique = tonalite.split()[0]
+    mineur = 'mineur' in tonalite
+    if tonique in (EXOTIQUE_MIN if mineur else EXOTIQUE_MAJ):
+        k = BEMOLS[tonique]
+    else:
+        k = FR2ABC[tonique.rstrip('#')] + ('#' if tonique.endswith('#') else '')
+    return k + ('m' if mineur else '')
 
 
-def recaler(notes, degres):
-    """Poser chaque note sur le degre le plus proche de la gamme retenue.
+LETTRES = 'CDEFGAB'
+NATUREL = {'C': 0, 'D': 2, 'E': 4, 'F': 5, 'G': 7, 'A': 9, 'B': 11}
+QUINTES = {'C': 0, 'G': 1, 'D': 2, 'A': 3, 'E': 4, 'B': 5, 'F#': 6, 'C#': 7,
+           'F': -1, 'Bb': -2, 'Eb': -3, 'Ab': -4, 'Db': -5, 'Gb': -6, 'Cb': -7}
+SIGNE = {-2: '__', -1: '_', 0: '=', 1: '^', 2: '^^'}
 
-    Ce n'est PAS anodin et le compte doit etre dit : sur comp-0001, 7 notes
-    sur 43 ont bouge et les 36 autres tombaient deja dedans — c'est ce
-    chiffre qui a confirme la tonalite APRES l'avoir choisie. Si la moitie
-    des notes doit bouger, c'est la tonalite qui est fausse, pas la prise.
+
+class Orthographe:
+    """Chaque note écrite par rapport à l'armure RÉELLEMENT ÉCRITE.
+
+    Payé le 2026-11-28 sur « Monde immonde » : la première version comparait
+    chaque note aux degrés de la gamme retenue (« mi mineur harm. », qui
+    contient ré#) alors que l'armure écrite était K:Em, un seul dièse. Les 24
+    ré#4 sont sortis `D`, qui se joue ré naturel, et le fichier ne portait
+    aucune altération. Ici :
+      - une note de l'armure s'écrit lettre nue ;
+      - la sensible du mineur harmonique est la 7e haussée, sur la lettre qui
+        précède la tonique, et elle porte TOUJOURS son signe (`^D` sous K:Em,
+        `=A` sous K:Bbm) ;
+      - toute autre note hors de l'armure porte son signe, en dièse dans une
+        armure à dièses, en bémol dans une armure à bémols ;
+      - en ABC une altération vaut jusqu'à la barre, et abc2midi la propage à
+        TOUTES les octaves de la lettre (vérifié le 2026-11-29 : `^A, … A`
+        s'y joue la#4). Une note qui suit, dans la même mesure, une note de la
+        même lettre autrement altérée reprend donc son signe, quelle que soit
+        l'octave (`^D … =D`, `=F, … ^F`). C'est aussi la lecture sûre pour un
+        musicien.
     """
-    cls = {NOMS.index(d) for d in degres}
-    n2, bouge = [], 0
+
+    def __init__(self, tonalite):
+        k = armure(tonalite)
+        self.mineur = k.endswith('m')
+        base = k[:-1] if self.mineur else k
+        self.harm = 'harm' in tonalite
+        q = QUINTES[base] - (3 if self.mineur else 0)
+        self.sig = {l: 0 for l in LETTRES}
+        for l in 'FCGDAEB'[:max(0, q)]:
+            self.sig[l] = 1
+        for l in 'BEADGCF'[:max(0, -q)]:
+            self.sig[l] = -1
+        self.dieses = q >= 0
+        self.lettre_tonique = base[0]
+        self.tonique = (NATUREL[base[0]] + (1 if '#' in base else -1 if 'b' in base[1:] else 0)) % 12
+        self.etat = {}
+
+    def nouvelle_mesure(self):
+        self.etat = {}
+
+    def epeler(self, pc):
+        """(lettre, altération) d'une classe de hauteur."""
+        for l in LETTRES:
+            if (NATUREL[l] + self.sig[l]) % 12 == pc:
+                return l, self.sig[l]
+        if self.mineur and self.harm and pc == (self.tonique - 1) % 12:
+            l = LETTRES[(LETTRES.index(self.lettre_tonique) - 1) % 7]
+            return l, ((pc - NATUREL[l] + 6) % 12) - 6
+        for l in LETTRES:                     # une lettre de l'armure, ramenée au naturel
+            if NATUREL[l] == pc:
+                return l, 0
+        if self.dieses:
+            l = next(l for l in LETTRES if (NATUREL[l] + 1) % 12 == pc)
+            return l, 1
+        l = next(l for l in LETTRES if (NATUREL[l] - 1) % 12 == pc)
+        return l, -1
+
+    def jeton(self, midi):
+        m = int(round(midi))
+        lettre, alt = self.epeler(m % 12)
+        o = (m - alt) // 12 - 1                # l'octave de la LETTRE : si#3 sonne do4
+        courant = self.etat.get(lettre, self.sig[lettre])
+        signe = ''
+        if alt != self.sig[lettre] or courant != alt:
+            signe = SIGNE[alt]
+        self.etat[lettre] = alt
+        if o < 4:
+            return signe + lettre + ',' * (4 - o)
+        if o == 4:
+            return signe + lettre
+        return signe + lettre.lower() + "'" * (o - 5)
+
+
+# Le recalage n'a lieu que si la tonalité ne fait pas de doute, et il ne
+# touche que les notes qu'aucune lecture voisine n'explique. Mesuré sur les
+# deux prises de la 0.5.0 (2026-11-27) :
+#  - Hotel California : ré majeur, si mineur, mi mineur et sol majeur se
+#    tenaient en 0,3 point ; 76/610 notes ont été poussées vers ré majeur et
+#    les la# du F#7 sont devenus si ;
+#  - Monde immonde : mi mineur harm. 90,8 %, mi mineur 83,0 % ; les deux ré
+#    naturels (25,06 et 25,20 s) ont été poussés vers ré#. Le ré n'est pas
+#    dans B7, donc « jamais une note de l'accord » ne les aurait pas gardés :
+#    ce qui les garde, c'est qu'une lecture voisine (mi mineur) les contient.
+DOUTE_TONALITE = 2.0     # points de couverture entre la 1re et la 2e : égalité
+LECTURE_VOISINE = 10.0   # une gamme à moins de tant de points est une lecture possible
+
+
+def relatif_a_trancher(gammes, accords=None):
+    """Un majeur et son relatif mineur couvrent les mêmes notes : la couverture ne les
+    départage pas, et le poids de la tonique ne suffit pas (sur « Hotel California », ré majeur
+    et si mineur à 87,5 % chacun, ré gardé parce que la voix chante plus de ré). À moins de
+    DOUTE_TONALITE points, la tonalité des accords (jamai-chords-audio.py) tranche ; sans elle,
+    l'outil dit « à trancher ». Rend (tonalité, phrase)."""
+    g = gammes[0]
+    i = NOMS.index(g['tonique'])
+    rel = (i - 3) % 12 if 'majeur' in g['nom'] else (i + 3) % 12
+    autre = next((x for x in gammes[1:] if NOMS.index(x['tonique']) == rel
+                  and ('majeur' in x['nom']) != ('majeur' in g['nom'])), None)
+    if not autre or g['couverture'] - autre['couverture'] >= DOUTE_TONALITE:
+        return g['nom'], ''
+    cle = (accords or {}).get('key') or ''
+    if cle:
+        r, mode = cle.split()
+        t = NOMS[['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'].index(r)]
+        choix = next((x for x in (g, autre) if x['tonique'] == t
+                      and ('majeur' in x['nom']) == (mode == 'major')), None)
+        if choix:
+            return choix['nom'], (f"{g['nom']} et {autre['nom']} à égalité, tranché par les accords"
+                                  f" ({cle}) : {choix['nom']}")
+    return g['nom'], (f"{g['nom']} ou {autre['nom']} : relatif majeur ou mineur, à trancher (même"
+                      f" armure). Donne les accords (jamai_chords_audio) ou impose key")
+
+
+def recaler(notes, gammes, ton):
+    """Poser chaque note sur le degré le plus proche de la gamme retenue,
+    seulement quand le doute n'existe pas. Rend (notes, déplacées, raison).
+
+    Ce n'est PAS anodin et le compte doit être dit : sur comp-0001, 7 notes
+    sur 43 ont bougé et les 36 autres tombaient déjà dedans — c'est ce
+    chiffre qui a confirmé la tonalité APRÈS l'avoir choisie. Si la moitié
+    des notes doit bouger, c'est la tonalité qui est fausse, pas la prise.
+    """
+    g = next((x for x in gammes if x['nom'] == ton), gammes[0])
+    autres = [x for x in gammes if x is not g]
+    if autres and g['couverture'] - autres[0]['couverture'] < DOUTE_TONALITE:
+        return notes, 0, (f"aucune note recalée : {g['nom']} et {autres[0]['nom']} sont à "
+                          f"{g['couverture'] - autres[0]['couverture']:.1f} point, la tonalité fait doute")
+    cls = {NOMS.index(d) for d in g['degres']}
+    voisines = [x for x in autres if g['couverture'] - x['couverture'] < LECTURE_VOISINE]
+    gardees = set()
+    for x in voisines:
+        gardees |= {NOMS.index(d) for d in x['degres']}
+    n2, bouge, garde = [], 0, 0
     for n in notes:
         m = int(round(n['midi']))
         if m % 12 not in cls:
-            for k in (1, -1, 2, -2):
-                if (m + k) % 12 in cls:
-                    m += k
-                    break
-            bouge += 1
+            if m % 12 in gardees:
+                garde += 1
+            else:
+                for k in (1, -1, 2, -2):
+                    if (m + k) % 12 in cls:
+                        m += k
+                        break
+                bouge += 1
         n2.append(dict(n, midi=float(m)))
-    return n2, bouge
+    raison = (f"{garde} note(s) hors de la gamme gardée(s) telle(s) qu'entendue(s) : une lecture "
+              f"voisine les contient ({', '.join(x['nom'] for x in voisines[:3])})") if garde else ''
+    return n2, bouge, raison
 
 
-def ecrire_abc(notes, grille, lev, degres, tonalite, titre, tempo_bpm):
+def une_par_unite(notes, place):
+    """Une attaque par unité de grille. Rend (notes gardées, positions, collisions).
+
+    Payé sur les deux prises de la 0.5.0 : quand deux attaques tombaient dans
+    la même unité, l'écart vers la suivante valait 0, le test `if lim` le
+    lisait comme « pas de suivante », et la première note gardait sa durée
+    entière. La partition s'écrivant en additionnant les durées, toute la
+    suite était repoussée d'autant : 60 collisions et 81 mesures pour 73 sur
+    « Monde immonde », 188 collisions et 139 mesures pour 114 sur « Hotel
+    California ». Dans une collision on garde la note la plus forte (la
+    vélocité du MIDI), à force égale la plus longue."""
+    garde, pos, coll = [], [], 0
+    for n in notes:
+        p = round(place(n['deb']))
+        if pos and p == pos[-1]:
+            coll += 1
+            g = garde[-1]
+            if (n.get('force', 0), n['duree']) > (g.get('force', 0), g['duree']):
+                garde[-1] = n
+            continue
+        garde.append(n); pos.append(p)
+    return garde, pos, coll
+
+
+def ecrire_abc(notes, grille, place, lev, tonalite, titre, tempo_bpm, auteur=None):
+    """`place(t)` : la position d'un instant en unités de grille, la mesure 1 à 0."""
     par_mes = grille['par_mesure']
     U = grille['unite']
     ternaire = grille['mesure'] in ('6/8', '12/8', '9/8')
     t0 = notes[0]['deb']
+    gardees, places, coll = une_par_unite(notes, place)
     ev = []
-    for i, n in enumerate(notes):
-        pos = round((n['deb'] - t0) / U) + lev
-        lim = (round((notes[i + 1]['deb'] - t0) / U) + lev - pos) if i + 1 < len(notes) else None
+    for i, (n, pos) in enumerate(zip(gardees, places)):
+        lim = places[i + 1] - pos if i + 1 < len(places) else None
         d = max(1, round(n['duree'] / U))
-        ev.append((pos, n['midi'], max(1, min(d, lim)) if lim else d))
-    total = ((ev[-1][0] + ev[-1][2]) // par_mes + 1) * par_mes
+        ev.append((pos, n['midi'], max(1, min(d, lim)) if lim is not None else d))
+    total = -(-(ev[-1][0] + ev[-1][2]) // par_mes) * par_mes
 
     plat, cur, eid = [], 0, 0
     for pos, m, d in ev:
@@ -386,9 +642,9 @@ def ecrire_abc(notes, grille, lev, degres, tonalite, titre, tempo_bpm):
                 pieces.append({'mes': pos // par_mes, 'm': m, 'k': k, 'pp': pp, 'id': i})
             pos += prend; reste -= prend
 
-    # La derniere mesure se compte sur les MORCEAUX reellement produits, pas
-    # sur une prevision : une note finale plus longue que son intervalle pousse
-    # au-dela du total prevu, et l'index sortait du tableau.
+    # La dernière mesure se compte sur les MORCEAUX réellement produits, pas
+    # sur une prévision : une note finale plus longue que son intervalle pousse
+    # au-delà du total prévu, et l'index sortait du tableau.
     #
     # ET ELLE SE COMPLETE. Sans ce rembourrage la derniere mesure sort courte :
     # abc2midi previent (« Track 2 is 44 quarter notes long not 43 ») mais
@@ -401,12 +657,15 @@ def ecrire_abc(notes, grille, lev, degres, tonalite, titre, tempo_bpm):
             pieces.append({'mes': pieces[-1]['mes'], 'm': None, 'k': k,
                            'pp': pp, 'id': -1})
     barres = [[] for _ in range(max(pc['mes'] for pc in pieces) + 1)]
+    ortho = Orthographe(tonalite)
     for j, pc in enumerate(pieces):
+        if j == 0 or pc['mes'] != pieces[j - 1]['mes']:
+            ortho.nouvelle_mesure()
         # UNE LIAISON NE JOINT QUE DES MORCEAUX DU MÊME ÉVÉNEMENT. Sans cette
         # règle, deux attaques voisines sur la même hauteur fondent en une seule
         # note : 43 deviennent 40, sans une erreur affichée.
         lie = pc['id'] >= 0 and j + 1 < len(pieces) and pieces[j + 1]['id'] == pc['id']
-        tok = ('z' if pc['m'] is None else nom_abc(pc['m'], degres))
+        tok = ('z' if pc['m'] is None else ortho.jeton(pc['m']))
         tok += '' if pc['k'] == 1 else str(pc['k'])
         tok += '-' if lie else ''
         barres[pc['mes']].append((pc['pp'], tok))
@@ -425,19 +684,6 @@ def ecrire_abc(notes, grille, lev, degres, tonalite, titre, tempo_bpm):
 
     med = sorted(n['midi'] for n in notes)[len(notes) // 2]
     cle = 'bass' if med < 60 else 'treble'
-    # ARMURE PRATIQUE, pas theorique. « la# mineur » demande sept dieses et
-    # ne s'ecrit jamais : c'est si bemol mineur, cinq bemols. Un lecteur a qui
-    # on tend du la# mineur rit avant d'avoir lu la premiere note.
-    BEMOLS = {'do#': 'Db', 'ré#': 'Eb', 'fa#': 'Gb', 'sol#': 'Ab', 'la#': 'Bb'}
-    EXOTIQUE_MAJ = {'do#', 'ré#', 'sol#', 'la#'}
-    EXOTIQUE_MIN = {'ré#', 'sol#', 'la#'}
-    tonique = tonalite.split()[0]
-    mineur = 'mineur' in tonalite
-    if tonique in (EXOTIQUE_MIN if mineur else EXOTIQUE_MAJ):
-        armure = BEMOLS[tonique]
-    else:
-        armure = FR2ABC[tonique.rstrip('#')] + ('#' if tonique.endswith('#') else '')
-    armure += 'm' if mineur else ''
 
     L = ["% Partition écrite par jamai-grille.py — la grille a été MESURÉE avant",
          "% d'écrire, jamais devinée. Le tableau des grilles candidates est dans",
@@ -447,11 +693,11 @@ def ecrire_abc(notes, grille, lev, degres, tonalite, titre, tempo_bpm):
          f" {grille['err_ms']:.0f} ms · {grille['valeurs']} valeurs distinctes",
          f"% levée : {lev} unités",
          f"% tonalité : {tonalite}",
-         "X:1", f"T:{titre}", "C:Jerry ⚡ la prise · JamAI 🎸 le relevé",
+         "X:1", f"T:{titre}"] + ([f"C:{auteur}"] if auteur else []) + [
          f"M:{grille['mesure']}", f"L:{grille['L']}",
          # PIÈGE 5 : abc2midi TRONQUE un tempo décimal sans avertir. 90.18 → 90.
          f"Q:{'3/8' if ternaire else '1/4'}={int(round(tempo_bpm))}",
-         "%%measurenb 1", f"K:{armure}",
+         "%%measurenb 1", f"K:{armure(tonalite)}",
          f'V:1 name="Sa ligne" sname="Mél" clef={cle}',
          "%%MIDI gchordoff", "%%MIDI program 74",
          # FluidSynth réverbère par défaut et le publieur ne passe pas -R 0.
@@ -461,7 +707,12 @@ def ecrire_abc(notes, grille, lev, degres, tonalite, titre, tempo_bpm):
         # PIÈGE 1 : une LIGNE VIDE termine le morceau. MIDI valide, zéro note,
         # zéro avertissement. On sépare par un pour-cent, jamais par du vide.
         L.append("%")
-    return '\n'.join(L) + '\n', len(mesures)
+    # Le compte qui doit tomber juste : la durée jouée divisée par la longueur
+    # d'une mesure, plus la levée et la dernière mesure complétée.
+    fin = max(n['deb'] + n['duree'] for n in notes)
+    attendu = -(-round(place(fin)) // par_mes)
+    return '\n'.join(L) + '\n', len(mesures), {'collisions': coll, 'ecrites': len(gardees),
+                                               'attendues': attendu, 'duree': fin - t0}
 
 
 # ────────────────────────────────────────────────────────────────────── rapport
@@ -474,6 +725,8 @@ def main():
     ap.add_argument('--titre', default='sans titre'); ap.add_argument('--json', action='store_true')
     ap.add_argument('--brut', action='store_true')
     ap.add_argument('--bpm', type=float)
+    ap.add_argument('--temps'); ap.add_argument('--premiere-barre', type=float)
+    ap.add_argument('--accords'); ap.add_argument('--json-out'); ap.add_argument('--auteur')
     a = ap.parse_args()
 
     if a.prise.lower().endswith(('.mid', '.midi')):
@@ -485,34 +738,86 @@ def main():
         sys.exit(f"  ✗ seulement {len(notes)} notes tenues — rien à mesurer ici")
 
     med_c, hors = justesse(notes)
+    temps = accords = None
+    try:
+        if a.temps:
+            with open(a.temps, encoding='utf-8') as fh:
+                temps = Temps(json.load(fh)['beats'])
+        if a.accords:
+            with open(a.accords, encoding='utf-8') as fh:
+                accords = json.load(fh)
+    except (OSError, ValueError, KeyError) as e:
+        sys.exit(f"  ✗ illisible : {e}")
+    barre1 = a.premiere_barre
+    if barre1 is None and accords and accords.get('first_bar_s') is not None:
+        barre1 = float(accords['first_bar_s'])
     # Le pouls d'une ligne chantée se devine mal sur ses seules attaques : sur « Monde immonde »
     # (2026-11-27) les candidats tirés de la voix étaient 0,21 · 0,42 · 0,63 s, et aucun n'était
     # le temps de la guitare (0,464 s, 129 BPM, que jamai-measure.py mesure sur la prise).
-    # --bpm l'impose : la grille se compare alors sur le vrai temps.
-    p = [60.0 / a.bpm] if a.bpm else pouls(notes)
+    # --bpm l'impose : la grille se compare alors sur le vrai temps. --temps fait mieux : il
+    # donne aussi la place de chaque temps.
+    p = [temps.pouls()] if temps else [60.0 / a.bpm] if a.bpm else pouls(notes)
     if not p:
         sys.exit("  ✗ pouls introuvable : les attaques sont trop espacées")
     phr = phrases(notes)
     gammes, cnt = tonalites(notes)
-    lignes, retenue = comparer(phr, p)
-    p_ret = float(re.search(r'pouls ([\d.]+)s', retenue['nom']).group(1))
+    lignes, retenue, egales = comparer(phr, p, temps)
+    retenue, egalite = departager(egales, accords)
     if a.grille:
         retenue = next((l for l in lignes if a.grille in l['nom']), retenue)
+        egalite = ''
+    p_ret = retenue['pouls']
+    par_mes, U, div = retenue['par_mesure'], retenue['unite'], retenue['div']
     # un temps = par_mesure / nombre de temps de la mesure
     TEMPS = {'4/4': 4, '2/4': 2, '3/4': 3, '6/8': 2, '12/8': 4, '9/8': 3}
-    forts = max(1, retenue['par_mesure'] // TEMPS.get(retenue['mesure'], 4))
-    lev, tab_lev = levee(phr, retenue['unite'], retenue['par_mesure'], forts)
-    if a.levee is not None:
-        lev = a.levee
-    ton = a.tonalite or gammes[0]['nom']
-    degres = next((g['degres'] for g in gammes if g['nom'] == ton), gammes[0]['degres'])
+    forts = max(1, par_mes // TEMPS.get(retenue['mesure'], 4))
 
-    if a.json:
-        print(json.dumps({'notes': len(notes), 'justesse_cents': med_c, 'hors_35c': hors,
+    # La place de chaque instant, en unités. La mesure 1 est ANCRÉE : sur la barre imposée
+    # (ou celle de jamai-chords-audio.py), sinon sur la levée comptée en temps absolu.
+    t0 = notes[0]['deb']
+    ref = barre1 if barre1 is not None else t0
+    u = (lambda t: temps.indice(t) * div) if temps else (lambda t: (t - ref) / U)
+    premiere = round(u(t0))
+    lev, tab_lev, lev_egales = levee([u(n['deb']) - u(t0) for n in notes], par_mes, forts)
+    mesure_barre1 = None
+    if barre1 is not None and a.levee is None:
+        base = round(u(barre1))
+        origine = base + ((premiere - base) // par_mes) * par_mes
+        lev = premiere - origine
+        mesure_barre1 = (base - origine) // par_mes + 1
+    else:
+        if a.levee is not None:
+            lev = a.levee
+        origine = premiere - lev
+    place = lambda t: u(t) - origine
+
+    def instant(x):
+        """L'instant d'une position en unités (place 0 = la barre de la mesure 1)."""
+        if not temps:
+            return ref + (x + origine) * U
+        k = (x + origine) / div
+        b, i = temps.b, int(math.floor(k))
+        i = min(max(i, 0), len(b) - 2)
+        return b[i] + (k - i) * (b[i + 1] - b[i])
+
+    ton = a.tonalite or gammes[0]['nom']
+    relatif = ''
+    if not a.tonalite:
+        ton, relatif = relatif_a_trancher(gammes, accords)
+    doc = {'notes': len(notes), 'justesse_cents': med_c, 'hors_35c': hors,
                           'pouls_candidats': p, 'pouls_retenu': p_ret, 'phrases': [len(x) for x in phr],
                           'gammes': gammes[:6], 'grilles': lignes, 'retenue': retenue,
-                          'levee': lev, 'levees': tab_lev, 'tonalite': ton},
-                         ensure_ascii=False, indent=1))
+                          'grilles_egales': [l['nom'] for l in egales] if len(egales) > 1 else [],
+                          'egalite': egalite, 'levee': lev, 'levees': tab_lev,
+                          'levees_egales': lev_egales if len(lev_egales) > 1 and mesure_barre1 is None else [],
+                          'mesure_1_s': round(instant(0), 3), 'premiere_barre_s': barre1,
+                          'mesure_de_la_premiere_barre': mesure_barre1, 'tonalite': ton,
+                          'tonalite_a_trancher': relatif}
+    if a.json_out:
+        with open(a.json_out, 'w', encoding='utf-8') as fh:
+            json.dump(doc, fh, ensure_ascii=False, indent=1)
+    if a.json:
+        print(json.dumps(doc, ensure_ascii=False, indent=1))
     else:
         print(f"# {a.prise} — {len(notes)} notes tenues ({source})")
         print(f"\n## justesse")
@@ -521,7 +826,9 @@ def main():
         if med_c > 25:
             print("  ⚠ au-delà de 25 cents les noms de notes sont des APPROXIMATIONS,")
             print("    pas une dictée. Dis-le à qui lit la partition.")
-        print(f"\n## pouls\n  " + (f"imposé : {p[0]:.3f} s ({a.bpm:.1f} BPM)" if a.bpm else
+        print(f"\n## pouls\n  " + (f"les temps de {a.temps} : {len(temps.b)} temps, médiane {p[0]:.3f} s"
+                                     f" ({60 / p[0]:.1f} BPM), chaque attaque placée sur eux" if temps else
+              f"imposé : {p[0]:.3f} s ({a.bpm:.1f} BPM)" if a.bpm else
               f"intervalle d'attaque médian {p[0]:.3f} s ; candidats testés : "
               + " · ".join(f"{x:.3f}s ({60/x:.0f} BPM)" for x in p)))
         print(f"  {len(phr)} phrases : " + " · ".join(str(len(x)) for x in phr) + " notes")
@@ -530,32 +837,54 @@ def main():
             print(f"  {g['nom']:22s} {g['couverture']:5.1f} %   tonique entendue {g['poids_tonique']} fois")
         print(f"  → retenue : {ton}"
               + ("  (imposée)" if a.tonalite else "  (proposée — ton oreille peut la contredire)"))
+        if relatif:
+            print(f"  ⚖ {relatif}")
         print(f"\n## les grilles, AVANT d'écrire")
         print(f"  {'grille':22s} {'unité':>7} {'err.méd':>8} {'sil.int':>8} {'valeurs':>8} {'sur 1 unité':>12}")
         for l in lignes:
             m = ' ←' if l is retenue else ''
             print(f"  {l['nom']:22s} {l['unite']:6.3f}s {l['err_ms']:7.0f}ms"
                   f" {l['silence']:7.1f}% {l['valeurs']:8d} {l['part_unite']:11.0f}%{m}")
+        if egalite:
+            print(f"  ⚖ {egalite}")
         print(f"\n## levée — « commencer sur le troisième ou quatrième temps ? »")
         for t in tab_lev:
             print(f"  levée {t['levee']} : {t['sur_temps']}/{t['sur']} attaques sur un temps fort"
-                  + ("  ←" if t['levee'] == lev else ""))
+                  + ("  ←" if t['levee'] == lev and mesure_barre1 is None else ""))
+        if mesure_barre1 is not None:
+            print(f"  → ancrée sur la première barre, {barre1:.2f} s : levée de {lev} unités,"
+                  f" la mesure 1 à {instant(0):.2f} s, la barre imposée en m.{mesure_barre1}")
+        elif len(lev_egales) > 1 and a.levee is None:
+            print(f"  ⚖ égalité entre les levées {', '.join(map(str, lev_egales))} : ce compte distingue un temps"
+                  f" d'un contretemps, pas le 1er temps. La mesure 1 n'est pas mesurée : donne la"
+                  f" première barre de jamai_chords_audio (first_bar). Gardée faute de mieux : {lev},"
+                  f" la mesure 1 à {instant(0):.2f} s")
 
     if a.abc:
         try:
-            jouees, bouge = (notes, 0) if a.brut else recaler(notes, degres)
+            jouees, bouge, raison = (notes, 0, '') if a.brut else recaler(notes, gammes, ton)
             if bouge:
-                alerte = '   ⚠ au-dela du quart : doute de la tonalite' if bouge > len(notes) // 4 else ''
-                print('\n  recalage sur %s : %d/%d notes deplacees%s'
+                alerte = '   ⚠ au-delà du quart : doute de la tonalité' if bouge > len(notes) // 4 else ''
+                print('\n  recalage sur %s : %d/%d notes déplacées%s'
                       % (ton, bouge, len(notes), alerte))
-            texte, n = ecrire_abc(jouees, retenue, lev, degres, ton, a.titre, 60 / p_ret)
+            if raison:
+                print(f"\n  {raison}")
+            texte, n, bilan = ecrire_abc(jouees, retenue, place, lev, ton, a.titre, 60 / p_ret, a.auteur)
         except ValueError as e:
             sys.exit(f"\n  ✗ REFUS D'ÉCRIRE : {e}\n"
                      "    Une valeur non notable serait gravée à trois points sans\n"
                      "    qu'aucune erreur ne s'affiche. Change de grille.")
         open(a.abc, 'w').write(texte)
-        print(f"\n  → {a.abc} · {n} mesures")
-        print("    Regarde l'image avant de livrer : abcm2ps -g -O s.svg puis rsvg-convert.")
+        if bilan['collisions']:
+            print(f"\n  {bilan['collisions']}/{len(jouees)} attaques tombent dans l'unité d'une autre"
+                  f" ({retenue['unite']:.3f} s) : la plus forte est gardée, {bilan['ecrites']} notes écrites")
+        print(f"\n  → {a.abc} · {n} mesures pour {bilan['duree']:.1f} s jouées,"
+              f" ≈ {bilan['attendues']} attendues")
+        if abs(n - bilan['attendues']) > 1:
+            print(f"  ⚠ {n} mesures écrites pour ≈ {bilan['attendues']} : la partition dérive, ne la livre pas")
+        print("    Regarde l'image avant de livrer : " + (
+            "jamai_render (l'ABC donne la partition en SVG, le MIDI et le MP3)." if os.environ.get("JAMAI_VIA_MCP")
+            else "jamai-render " + a.abc + " (la partition en SVG, le MIDI et le MP3)."))
 
 
 if __name__ == '__main__':

@@ -2,7 +2,7 @@
 """jamai-melodie.py — les notes d'une ligne chantée ou jouée, en MIDI, prêtes pour jamai-grille.py.
 
   jamai-melodie.py <voix.wav> [--methode basic-pitch|pyin] [--mid ligne.mid] [--json notes.json]
-                   [--fmin 80] [--fmax 1000] [--une-voix]
+                   [--fmin 80] [--fmax 1000] [--une-voix] [--debut 0] [--fin 68] [--glisse 0.22]
 
     --methode basic-pitch  défaut : des NOTES (attaque, fin, hauteur), par le réseau de Spotify
               pyin         une courbe de hauteur (librosa), découpée en notes ici : pour vérifier
@@ -11,7 +11,19 @@
     --une-voix             une note à la fois : à chaque chevauchement, la plus forte reste.
                            C'est ce que jamai-grille.py attend, au prix d'attaques perdues
                            (0,55 au lieu de 0,70 sur la ligne seule)
-    --fmin, --fmax         la tessiture cherchée, en Hz (défaut 80–1000 : voix et guitare)
+    --fmin, --fmax         la tessiture cherchée, en Hz (défaut 80–1000 : voix et guitare), pour les
+                           deux méthodes. C'est aussi le moyen de séparer deux voix mêlées : la voix
+                           grave de Gérico (ré#3–fa#3) et celle de Kimberley (ré#4–si4) sur « Monde
+                           immonde » se séparent par --fmax 200 et --fmin 280
+    --debut, --fin <s>     ne traite que cette fenêtre : l'outro d'une chanson sans tout l'accompagnement,
+                           le chant sans les notes de guitare qui le précèdent. Les temps restent ceux
+                           de la prise
+    --glisse <s>           fond une note de moins de tant de secondes, un demi-ton sous la suivante et
+                           collée à elle, dans la note qui suit (défaut 0,22 ; 0 = garder) : un glissé
+                           chanté n'est pas une note
+
+Ce qu'il signale : plusieurs notes à la fois (un accompagnement resté dans la piste), et une ligne
+qui saute de plus d'une octave d'une note à la suivante (deux chanteurs dans une seule ligne).
 
 Donne-lui une piste SÉPARÉE (jamai-separe.py). Mesuré le 2026-11-27 sur une ligne de « Monde
 immonde » rendue en voix « oohs », dont chaque note est connue (144 notes) :
@@ -108,6 +120,46 @@ def polyphonie(notes):
     return poly / total if total else 0.0
 
 
+def fondre_glisses(notes, maxi=0.22, collee=0.06):
+    """Une note brève, un demi-ton sous la suivante et collée à elle, fondue dans la suivante,
+    qui commence alors à son attaque. Mesuré sur « Monde immonde » (2026-11-27) : la#4→si4 ×7,
+    sol#4→la4 ×6, fa4→fa#4 ×5, des notes de 0,09 à 0,21 s. Le recalage de jamai-grille.py les
+    corrigeait par chance quand la tonalité était juste ; il ne recale plus dans le doute.
+    Rend (notes, nombre de glissés fondus)."""
+    if maxi <= 0:
+        return notes, 0
+    out, n = [], 0
+    for k, x in enumerate(notes):
+        y = notes[k + 1] if k + 1 < len(notes) else None
+        if (y is not None and y["midi"] - x["midi"] == 1 and x["e"] - x["s"] <= maxi
+                and -collee <= y["s"] - x["e"] <= collee):
+            notes[k + 1] = dict(y, s=x["s"])
+            n += 1
+            continue
+        out.append(x)
+    return out, n
+
+
+def sauts(notes, octave=12):
+    """Les instants où la ligne saute de plus d'une octave d'une note à la suivante."""
+    return [(b["s"], a["midi"], b["midi"]) for a, b in zip(notes, notes[1:]) if abs(b["midi"] - a["midi"]) > octave]
+
+
+def fenetre(path, debut, fin):
+    """La prise coupée entre `debut` et `fin` secondes, dans un WAV temporaire (ffmpeg)."""
+    import subprocess
+    import tempfile
+    fd, tmp = tempfile.mkstemp(suffix=".wav")
+    os.close(fd)
+    cmd = ["ffmpeg", "-nostdin", "-v", "error", "-y", "-ss", str(debut), "-i", path]
+    if fin is not None:
+        cmd += ["-t", str(max(0.0, fin - debut))]
+    if subprocess.run(cmd + [tmp], capture_output=True).returncode != 0:
+        os.unlink(tmp)
+        sys.exit("  ✗ ffmpeg n'a pas pu couper %s entre %s et %s s" % (path, debut, fin))
+    return tmp
+
+
 def ecrire_mid(notes, path):
     jamai_extras.require(["pretty_midi"], "jamai-melodie.py --mid")
     import pretty_midi
@@ -129,22 +181,44 @@ def main():
     ap.add_argument("--fmin", type=float, default=80.0)
     ap.add_argument("--fmax", type=float, default=1000.0)
     ap.add_argument("--une-voix", action="store_true")
+    ap.add_argument("--debut", type=float, default=0.0)
+    ap.add_argument("--fin", type=float)
+    ap.add_argument("--glisse", type=float, default=0.22)
     a = ap.parse_args()
     if not os.path.exists(a.fichier):
         sys.exit("  ✗ introuvable : %s" % a.fichier)
     warnings.filterwarnings("ignore")
-    notes = (par_basic_pitch if a.methode == "basic-pitch" else par_pyin)(a.fichier, a.fmin, a.fmax)
+    source = a.fichier if (a.debut <= 0 and a.fin is None) else fenetre(a.fichier, a.debut, a.fin)
+    try:
+        notes = (par_basic_pitch if a.methode == "basic-pitch" else par_pyin)(source, a.fmin, a.fmax)
+    finally:
+        if source != a.fichier:
+            os.unlink(source)
+    for n in notes:
+        n["s"] += a.debut
+        n["e"] += a.debut
     if a.une_voix:
         notes = une_voix(notes)
+    notes, fondus = fondre_glisses(notes, a.glisse)
     poly = polyphonie(notes)
+    hauts = sauts(notes)
 
-    print(f"# {a.fichier} · {a.methode}{' · une voix' if a.une_voix else ''} · {len(notes)} notes")
+    print(f"# {a.fichier} · {a.methode}{' · une voix' if a.une_voix else ''} · {len(notes)} notes"
+          + (f" · de {a.debut:.1f} à {a.fin:.1f} s" if a.fin is not None else f" · depuis {a.debut:.1f} s" if a.debut > 0 else ""))
     if notes:
         lo, hi = min(n["midi"] for n in notes), max(n["midi"] for n in notes)
         print(f"   tessiture {nom(lo)} – {nom(hi)} · {100 * poly:.0f} % du temps à plusieurs notes")
+    if fondus:
+        print(f"   {fondus} glissé(s) fondu(s) dans la note qui suit (moins de {a.glisse:.2f} s, un demi-ton"
+              " dessous ; glisse 0 pour les garder)")
     if poly > 0.25:
         print("   ⚠ plusieurs notes à la fois plus d'un quart du temps : un accompagnement ou une")
         print("     deuxième voix est dans la piste. Sépare d'abord (jamai-separe.py), ou --une-voix.")
+    if hauts:
+        print(f"   ⚠ {len(hauts)} saut(s) de plus d'une octave d'une note à la suivante ("
+              + ", ".join(f"{t:.1f} s {nom(x)}→{nom(y)}" for t, x, y in hauts[:4]) + (" …" if len(hauts) > 4 else "")
+              + ") :")
+        print("     deux voix sont sans doute mêlées dans la ligne. Sépare-les par fmin et fmax.")
     print("\n    début     durée   note    midi   force")
     for n in notes[:400]:
         print(f"  {n['s']:7.2f}s  {n['e'] - n['s']:6.2f}s   {nom(n['midi']):6s} {n['midi']:4d}   {n['force']:.2f}")
@@ -153,11 +227,15 @@ def main():
     if a.json:
         with open(a.json, "w", encoding="utf-8") as fh:
             json.dump({"file": a.fichier, "method": a.methode, "one_voice": a.une_voix,
+                       "start": a.debut, "end": a.fin, "glides_merged": fondus,
+                       "octave_jumps": [[round(t, 3), x, y] for t, x, y in hauts],
                        "polyphony": round(poly, 3), "notes": notes}, fh, ensure_ascii=False, indent=1)
         print(f"\n  → {a.json}")
     if a.mid:
         ecrire_mid(notes, a.mid)
-        print(f"  → {a.mid}   (la grille, avant d'écrire : jamai-grille.py {a.mid} --abc ligne.abc)")
+        print(f"  → {a.mid}   (la grille, avant d'écrire : "
+              + ("jamai_grid sur ce MIDI, avec beats_path et abc_out)" if os.environ.get("JAMAI_VIA_MCP")
+                 else f"jamai-grille.py {a.mid} --temps temps.json --abc ligne.abc)"))
 
 
 if __name__ == "__main__":
