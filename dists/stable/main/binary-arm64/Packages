@@ -82,3 +82,31 @@ Description: write, hear, publish and share music from ABC notation
  .
  After installing, each person runs jamai setup once.
 
+Package: jamai
+Architecture: all
+Version: 0.5.0
+Priority: optional
+Section: sound
+Maintainer: gmusic1007 <204083825+gmusic1007@users.noreply.github.com>
+Installed-Size: 828
+Provides: jamai-core
+Depends: bash, python3, abcmidi, fluidsynth, fluid-soundfont-gm, lame, ffmpeg, jq, curl
+Recommends: abcm2ps, librsvg2-bin, imagemagick, python3-numpy, python3-scipy, python3-pil
+Breaks: jamai-core (<< 0.4.2)
+Replaces: jamai-core (<< 0.4.2)
+Filename: pool/main/j/jamai/jamai_0.5.0_all.deb
+Size: 161508
+MD5sum: aff9e3ca26a6d410b4b53df90c496126
+SHA1: f7bbb18ba7efd6b3f40627b94610fa5195d18a40
+SHA256: 2972f7838ccc93df90cd267cd8ce25be1fef629128c6365a4a51ec91e62b6c16
+SHA512: 9c2b6d99f871730fd3f46e4f6164861a16baf1990717cd2c2d09dfbb7fbe88e2da8dcf4f835ceedb284f667f6e65d1f0795d9adaa2ab47ebd8dba5ac51534093
+Homepage: https://github.com/gmusic1007/jamai-core
+Description: write, hear, publish and share music from ABC notation
+ JamAI's composition workshop. Render ABC to MIDI, WAV, MP3 and an engraved
+ score, name the chords of a MIDI file or a recording, make score videos and
+ guitar tablature, publish melodies to a page of your own, and let people
+ subscribe to receive each new melody by signed webhook. Offers its tools to
+ AI agents as an MCP server and a Claude plugin.
+ .
+ After installing, each person runs jamai setup once.
+
