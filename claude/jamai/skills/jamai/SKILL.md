@@ -24,6 +24,13 @@ package that brings it, and what stops working without it.
 4. **Publish only when the person asked.** `jamai-publish-melody --slug <name> --note "<note>" file.abc`
    (MCP: `jamai_publish_melody`) adds the melody to their page and prints the listen address.
    Give them that address.
+5. **A composition folder gets its composition.json from the tool.** The Compositions page and
+   the Studio read it. `jamai-composition new <folder> --title "…" --key Am --bpm 57`, then
+   `jamai-composition add <folder> <file> --label "…"` for each clip and picture, then
+   `jamai-composition check <folder>` (MCP: `jamai_composition`): no line `error` before you hand
+   the work over. Fields of your own go beside title, slug, created, updated, chords, sections,
+   key, bpm, notes and clips, never in their place: the Berceuse pour Jericho had `titre` and
+   clips as text, and the page showed "undefined" and could not open it.
 
 ## Listening to a recording: the package's tools first
 
@@ -74,6 +81,7 @@ do not assemble the libraries by hand in a scratch folder.
 | "a PDF / an MP3 / MusicXML of it", "transpose it", "a video of the score" | `musescore_export`, `musescore_video` (`jamai-musescore --export`, `--video`) |
 | "change it in MuseScore while I watch", "forte on that note", "a trill here", "tempo 72 here" | `musescore_live_status`, then `musescore_live` (or `jamai-musescore --live <action>`) |
 | "publish it" | `jamai-publish-melody` |
+| "why is it not on the Compositions page?" | `jamai-composition check <folder>`, or `--all ~/compositions-jamai` |
 | "who receives my music?" | `jamai-hub subscriptions` |
 
 ## Changing the score open in MuseScore

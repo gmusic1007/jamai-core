@@ -1,0 +1,93 @@
+{
+  "titre": "Berceuse pour Jericho",
+  "slug": "berceuse-pour-jericho",
+  "tonalite": "la mineur (A minor)",
+  "bpm": 57,
+  "accords": [
+    "Am",
+    "Am",
+    "Am",
+    "G",
+    "Am",
+    "Am",
+    "G",
+    "Em",
+    "F",
+    "Dm",
+    "Am",
+    "Am"
+  ],
+  "clips": [
+    "jamai-lullaby-for-jericho.mp3",
+    "berceuse-pour-jericho-finale.mp3",
+    "variations/berceuse-pour-jericho-v1-le-berceau.mp3",
+    "variations/berceuse-pour-jericho-v2-rhodes.mp3",
+    "variations/berceuse-pour-jericho-v3-cordes-et-cor.mp3",
+    "variations/berceuse-pour-jericho-v4-descente.mp3",
+    "variations/berceuse-pour-jericho-v5-bii-et-tierce-picarde.mp3"
+  ],
+  "notes": "Berceuse composee par JamAI (fil JamAI, 2026-12-09 01:23) pour aider Gerico a s'endormir. Melodie douce en la mineur, 3/4, rendue en cordes pincees (Karplus-Strong). Une note de basse douce par mesure, exactement comme ecrit — aucun rythme automatique cache. Fichier ABC : berceuse-pour-jericho.abc.",
+  "harmonisation_a1": {
+    "session": "A1-berceuse-jericho-261209",
+    "date": "2026-12-09",
+    "rapport": "RAPPORT-A1.md",
+    "version_finale": {
+      "variation": 5,
+      "titre": "bII et tierce picarde",
+      "abc": "berceuse-pour-jericho-finale.abc",
+      "mp3": "berceuse-pour-jericho-finale.mp3",
+      "partition": [
+        "berceuse-pour-jericho-finale.pdf",
+        "berceuse-pour-jericho-finale.musicxml",
+        "berceuse-pour-jericho-finale.mscz"
+      ],
+      "degres": "i(add9) bVII bVImaj7 v7 | i7 bIII bII V7 | bVImaj7 iiø7-V7sus4 i i ; A' finit sur I (la majeur)",
+      "instruments": [
+        "piano (main droite, main gauche)",
+        "flûte basse",
+        "cordes douces"
+      ],
+      "publie": "https://gmusicassembly.com/jamai/melody/berceuse-pour-jericho.mp3",
+      "video": "berceuse-pour-jericho-jamai-et-nyro.mp4",
+      "video_en_ligne": "https://gmusicassembly.com/jamai/melody/berceuse-pour-jericho.mp4"
+    },
+    "variations": [
+      {
+        "n": 1,
+        "titre": "Le berceau",
+        "fichier": "variations/berceuse-pour-jericho-v1-le-berceau.mp3",
+        "degres": "i bVII i v | bIII i bVII V7 | bVI iv6 i i",
+        "instruments": "piano, contrebasse"
+      },
+      {
+        "n": 2,
+        "titre": "Rhodes",
+        "fichier": "variations/berceuse-pour-jericho-v2-rhodes.mp3",
+        "degres": "i9 iv9-V7(b13) i6 bVImaj7(#11) | bIIImaj9 bVImaj7 iiø7 V7(b13) | i9 iv9-V7sus4 i9 i6",
+        "instruments": "Rhodes, contrebasse pizz., flûte puis flûte grave"
+      },
+      {
+        "n": 3,
+        "titre": "Cordes et cor",
+        "fichier": "variations/berceuse-pour-jericho-v3-cordes-et-cor.mp3",
+        "degres": "pédale de la : i bVII/1 i v/1 | i7 bVImaj7/1 iv/1 bVII/1 | i iv6/1-V7sus4/1 i i",
+        "instruments": "cor, cordes douces, violoncelle, contrebasse"
+      },
+      {
+        "n": 4,
+        "titre": "La descente",
+        "fichier": "variations/berceuse-pour-jericho-v4-descente.mp3",
+        "degres": "i V7/3 i/b7 bVImaj7 | bIII/3 iv7 iv6 V7 | bVImaj7 iv6-V7sus4 i i",
+        "instruments": "harpe, violoncelle, flûte, voix bouche fermée"
+      },
+      {
+        "n": 5,
+        "titre": "bII et tierce picarde",
+        "fichier": "variations/berceuse-pour-jericho-v5-bii-et-tierce-picarde.mp3",
+        "degres": "i(add9) bVII bVImaj7 v7 | i7 bIII bII V7 | bVImaj7 iiø7-V7sus4 i i (I à la fin)",
+        "instruments": "piano, cordes douces, flûte basse"
+      }
+    ],
+    "regle": "Accords joués exactement comme écrits : gchordoff et nobeataccents dans chaque voix ; même nombre de notes avec et sans symboles d'accords (abc2midi -NGUI)."
+  }
+}

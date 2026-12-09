@@ -1,0 +1,255 @@
+#!/usr/bin/env python3
+"""jamai-composition — write and check a composition folder's composition.json.
+
+  jamai-composition new <folder> --title T [--key Am] [--bpm 57] [--notes TEXT]
+  jamai-composition add <folder> <file> [--label L] [--image]   (an image file goes to images)
+  jamai-composition check <folder> ...
+  jamai-composition check --all <root>
+
+Two readers show a composition folder, and both read the same composition.json:
+  - the Compositions page of the Pixel recorder (gmtermux web/pixel-recorder.js), which lists the
+    compositions folder of its workspace on every request (/compositions);
+  - the Studio (jgwill/eury apps/studio, @miadi/musical-composition 0.1.4).
+This tool writes that file the way they read it, and says what a reader would get wrong.
+
+`new` writes the object the Studio's store writes for a new composition: title, slug, created,
+updated, chords, sections, rhythm, bpm, bpmDetected, key, capo, notes, clips. `add` puts a file
+in clips (or in images with --image) as {filename, label, addedAt} and moves `updated`.
+Fields of your own may be added beside these: both readers keep them and ignore them.
+
+`check` prints one line per finding and exits 1 when there is an error:
+  error<TAB><folder><TAB><field> — <what the reader does with it>
+  warn<TAB><folder><TAB><field> — <what the reader does with it>
+
+Why. The Berceuse pour Jericho (2026-12-09) had a composition.json in a schema of its own
+(titre, tonalite, accords, clips as strings). The Compositions page listed it as "undefined",
+"Updated Invalid Date", at a random place in the list, and its page answered HTTP 500: a clip
+that is a string has no filename. Standard library only.
+"""
+import argparse
+import datetime
+import json
+import os
+import re
+import sys
+
+MANIFEST = "composition.json"
+SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9._-]*$", re.I)  # @miadi/musical-composition COMPOSITION_SLUG_RE
+RESERVED = {"plans-inbox"}
+IMAGE_EXT = {".jpg", ".jpeg", ".png", ".webp"}
+
+
+def now_iso():
+    return datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def mtime_iso(path):
+    t = datetime.datetime.fromtimestamp(os.stat(path).st_mtime, datetime.timezone.utc)
+    return t.isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def is_iso(value):
+    if not isinstance(value, str) or not value:
+        return False
+    try:
+        datetime.datetime.fromisoformat(value.replace("Z", "+00:00"))
+        return True
+    except ValueError:
+        return False
+
+
+def slugify(title):
+    import unicodedata
+    s = unicodedata.normalize("NFD", str(title)).encode("ascii", "ignore").decode().lower()
+    return re.sub(r"[^a-z0-9]+", "-", s).strip("-")
+
+
+def read(folder):
+    with open(os.path.join(folder, MANIFEST), encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+def write(folder, data):
+    path = os.path.join(folder, MANIFEST)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(data, fh, ensure_ascii=False, indent=2)
+        fh.write("\n")
+    os.replace(tmp, path)
+
+
+def media_list(folder, data, field, findings, required):
+    items = data.get(field)
+    if items is None:
+        if required:
+            findings.append(("error", field, "missing: the Compositions page counts its clips from it"))
+        return
+    if not isinstance(items, list):
+        findings.append(("error", field, "not a list"))
+        return
+    for i, item in enumerate(items):
+        where = "%s[%d]" % (field, i)
+        if not isinstance(item, dict):
+            findings.append(("error", where, "%r is not an object {filename, label, addedAt}: the "
+                             "composition's page stops on it (HTTP 500)" % (item,)))
+            continue
+        name = item.get("filename")
+        if not isinstance(name, str) or not name:
+            findings.append(("error", where, "no filename: the composition's page stops on it (HTTP 500)"))
+            continue
+        if not os.path.isfile(os.path.join(folder, name)):
+            findings.append(("error", where, "%s is not in the folder: its player answers 404" % name))
+        if "/" in name and field in ("clips", "images"):
+            findings.append(("warn", where, "%s is in a subfolder: the Compositions page does not encode "
+                             "the '/' in its address and answers 404 (the Studio plays it)" % name))
+        if not isinstance(item.get("label", ""), str):
+            findings.append(("error", where, "label is not text"))
+        if "addedAt" in item and not is_iso(item["addedAt"]):
+            findings.append(("warn", where, "addedAt is not an ISO date"))
+
+
+def check(folder):
+    """Findings (level, field, why) for one composition folder."""
+    findings = []
+    name = os.path.basename(os.path.normpath(folder))
+    try:
+        data = read(folder)
+    except FileNotFoundError:
+        return [("error", MANIFEST, "missing: neither reader shows the folder")]
+    except (OSError, ValueError) as exc:
+        return [("error", MANIFEST, "unreadable (%s): neither reader shows the folder" % exc)]
+    if not isinstance(data, dict):
+        return [("error", MANIFEST, "not a JSON object")]
+    title = data.get("title")
+    if not isinstance(title, str) or not title.strip():
+        hint = " (it has %r: write it as title)" % data["titre"] if "titre" in data else ""
+        findings.append(("error", "title", "missing: the Compositions page shows \"undefined\"%s" % hint))
+    if data.get("slug") != name:
+        findings.append(("error", "slug", "%r is not the folder's name %r: the page links to a "
+                         "composition that does not exist" % (data.get("slug"), name)))
+    if not SLUG_RE.match(name) or name in RESERVED:
+        findings.append(("error", "slug", "%r is not a composition name for the Studio "
+                         "([a-z0-9][a-z0-9._-]*)" % name))
+    for field in ("created", "updated"):
+        if not is_iso(data.get(field)):
+            findings.append(("error", field, "missing or not an ISO date: the page shows \"Invalid Date\" "
+                             "and places the composition at random in the list"))
+    chords = data.get("chords")
+    if chords is None:
+        hint = " (it has accords: write them as chords)" if "accords" in data else ""
+        findings.append(("warn", "chords", "missing: the card shows no chords%s" % hint))
+    elif not (isinstance(chords, list) and all(isinstance(c, str) for c in chords)):
+        findings.append(("error", "chords", "not a list of chord names"))
+    sections = data.get("sections")
+    if sections is not None:
+        if not isinstance(sections, list):
+            findings.append(("error", "sections", "not a list"))
+        else:
+            for i, s in enumerate(sections):
+                ch = s.get("chords") if isinstance(s, dict) else None
+                if not isinstance(s, dict):
+                    findings.append(("error", "sections[%d]" % i, "not an object {name, chords, bpm}"))
+                elif ch is not None and not (isinstance(ch, str) or
+                                             (isinstance(ch, list) and all(isinstance(c, str) for c in ch))):
+                    # both readers take "Am,C,G,G" or ["Am", "C", "G", "G"]
+                    findings.append(("error", "sections[%d].chords" % i, "neither \"Am,C,G,G\" nor a list of chord names"))
+                elif s.get("bpm") is not None and not isinstance(s["bpm"], (int, float)):
+                    findings.append(("error", "sections[%d].bpm" % i, "not a number"))
+    key = data.get("key")
+    if not isinstance(key, str) or not key:
+        hint = " (it has tonalite: write the key as key, \"Am\")" if "tonalite" in data else ""
+        findings.append(("warn", "key", "missing: the card shows no key%s" % hint))
+    bpm = data.get("bpm")
+    if bpm is not None and not isinstance(bpm, (int, float)):
+        findings.append(("error", "bpm", "not a number"))
+    media_list(folder, data, "clips", findings, required=True)
+    media_list(folder, data, "images", findings, required=False)
+    texts = data.get("texts")
+    if texts is not None and not (isinstance(texts, list) and all(isinstance(t, dict) for t in texts)):
+        findings.append(("error", "texts", "not a list of objects"))
+    return findings
+
+
+def cmd_check(args):
+    folders = list(args.folders)
+    if args.all:
+        root = args.all
+        folders += sorted(os.path.join(root, d) for d in os.listdir(root)
+                          if os.path.isfile(os.path.join(root, d, MANIFEST)))
+    if not folders:
+        print("jamai-composition check: name a folder, or --all <root>", file=sys.stderr)
+        return 2
+    errors = 0
+    for folder in folders:
+        for level, field, why in check(folder):
+            errors += level == "error"
+            print("%s\t%s\t%s — %s" % (level, folder, field, why))
+    return 1 if errors else 0
+
+
+def cmd_new(args):
+    folder = args.folder
+    name = os.path.basename(os.path.normpath(folder))
+    if os.path.exists(os.path.join(folder, MANIFEST)):
+        print("jamai-composition: %s already has a %s; `check` it instead" % (folder, MANIFEST), file=sys.stderr)
+        return 3
+    if not SLUG_RE.match(name) or name in RESERVED:
+        print("jamai-composition: %r is not a composition name; try %r" % (name, slugify(args.title)), file=sys.stderr)
+        return 2
+    os.makedirs(folder, exist_ok=True)
+    now = now_iso()
+    write(folder, {
+        "title": args.title, "slug": name, "created": now, "updated": now,
+        "chords": [], "sections": [], "rhythm": "",
+        "bpm": args.bpm, "bpmDetected": False, "key": args.key or "", "capo": "",
+        "notes": args.notes or "", "clips": [],
+    })
+    print(os.path.join(folder, MANIFEST))
+    return 0
+
+
+def cmd_add(args):
+    folder, name = args.folder, args.file
+    if os.path.isabs(name):
+        name = os.path.relpath(name, folder)
+    if name.startswith("..") or not os.path.isfile(os.path.join(folder, name)):
+        print("jamai-composition: %s is not a file inside %s" % (args.file, folder), file=sys.stderr)
+        return 2
+    data = read(folder)
+    field = "images" if args.image or os.path.splitext(name)[1].lower() in IMAGE_EXT else "clips"
+    items = [i for i in data.get(field) or [] if not (isinstance(i, dict) and i.get("filename") == name)]
+    items.append({"filename": name, "label": args.label or "", "addedAt": mtime_iso(os.path.join(folder, name))})
+    data[field] = items
+    data["updated"] = now_iso()
+    write(folder, data)
+    print("%s\t%s" % (field, name))
+    if "/" in name and field in ("clips", "images"):
+        print("warn\t%s is in a subfolder: the Compositions page answers 404 for it (the Studio plays it)" % name)
+    return 0
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog="jamai-composition", description=__doc__.split("\n\n")[0])
+    sub = p.add_subparsers(dest="cmd", required=True)
+    c = sub.add_parser("check")
+    c.add_argument("folders", nargs="*")
+    c.add_argument("--all", metavar="ROOT", help="every folder of ROOT that holds a composition.json")
+    n = sub.add_parser("new")
+    n.add_argument("folder")
+    n.add_argument("--title", required=True)
+    n.add_argument("--key")
+    n.add_argument("--bpm", type=float)
+    n.add_argument("--notes")
+    a = sub.add_parser("add")
+    a.add_argument("folder")
+    a.add_argument("file", help="a file inside the folder (a subfolder is allowed)")
+    a.add_argument("--label")
+    a.add_argument("--image", action="store_true", help="add to images, not clips (a .png, .jpg or .webp goes there anyway)")
+    args = p.parse_args(argv)
+    if args.cmd == "new" and args.bpm is not None and args.bpm.is_integer():
+        args.bpm = int(args.bpm)
+    return {"check": cmd_check, "new": cmd_new, "add": cmd_add}[args.cmd](args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

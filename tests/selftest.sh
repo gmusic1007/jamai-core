@@ -355,6 +355,40 @@ else
   check "jamai-paroles without its libraries says to run jamai listen-setup (exit 3)" bash -c "test $paroles_rc -eq 3 && grep -q 'jamai listen-setup' '$T/paroles.out'"
 fi
 
+echo "── composition folders (the Compositions page and the Studio read composition.json)"
+JC=jamai-composition
+mkdir -p "$T/compositions"
+$JC new "$T/compositions/berceuse-test" --title "Berceuse test" --key Am --bpm 57 > /dev/null
+check "jamai-composition new writes the fields both readers read" jq -e '.title == "Berceuse test" and .slug == "berceuse-test" and .key == "Am" and .bpm == 57 and (.created | test("Z$")) and .updated == .created and .clips == [] and .chords == [] and .sections == []' "$T/compositions/berceuse-test/composition.json"
+check "a new composition passes the check" $JC check "$T/compositions/berceuse-test"
+check "new refuses a folder that already has one (exit 3)" bash -c "$JC new '$T/compositions/berceuse-test' --title X 2>/dev/null; test \$? -eq 3"
+check "new refuses a folder name the Studio cannot show (exit 2)" bash -c "$JC new '$T/compositions/Berceuse test' --title X 2>/dev/null; test \$? -eq 2"
+mkdir -p "$T/compositions/berceuse-test/variations"
+printf 'not really audio\n' > "$T/compositions/berceuse-test/finale.mp3"
+printf 'not really audio\n' > "$T/compositions/berceuse-test/variations/v2.mp3"
+printf 'not really an image\n' > "$T/compositions/berceuse-test/score.png"
+$JC add "$T/compositions/berceuse-test" finale.mp3 --label "Version finale" > /dev/null
+$JC add "$T/compositions/berceuse-test" score.png --label "Partition" > /dev/null
+$JC add "$T/compositions/berceuse-test" variations/v2.mp3 --label "Variation 2" > "$T/compositions/add-sub.log"
+check "add puts a clip and a picture as {filename, label, addedAt}" jq -e '[.clips[].filename] == ["finale.mp3", "variations/v2.mp3"] and .images[0].filename == "score.png" and .clips[0].label == "Version finale" and (.clips[0].addedAt | test("Z$"))' "$T/compositions/berceuse-test/composition.json"
+check "add says the Compositions page cannot play a clip in a subfolder" grep -q '^warn	variations/v2.mp3 is in a subfolder' "$T/compositions/add-sub.log"
+check "a clip in a subfolder is a warning, not an error" bash -c "$JC check '$T/compositions/berceuse-test' | grep -q '^warn.*clips\[1\]' && $JC check '$T/compositions/berceuse-test' > /dev/null"
+mkdir -p "$T/compositions/berceuse-pour-jericho"
+cp "$ROOT/tests/berceuse-composition-261209.json" "$T/compositions/berceuse-pour-jericho/composition.json"
+$JC check "$T/compositions/berceuse-pour-jericho" > "$T/compositions/berceuse.check"; berceuse_rc=$?
+check "the Berceuse's own schema (titre, tonalite, clips as text) fails the check (exit 1)" test "$berceuse_rc" -eq 1
+check "it says the page would show undefined, and that titre is the title" grep -q 'title — missing: the Compositions page shows "undefined" (it has .Berceuse pour Jericho.: write it as title)' "$T/compositions/berceuse.check"
+check "it says Invalid Date for created and updated" test "$(grep -c 'Invalid Date' "$T/compositions/berceuse.check")" -eq 2
+check "it says each of the 7 clips written as text stops the composition's page" test "$(grep -c 'is not an object {filename, label, addedAt}: the composition.s page stops on it (HTTP 500)' "$T/compositions/berceuse.check")" -eq 7
+check "it points accords and tonalite to chords and key" bash -c "grep -q 'it has accords: write them as chords' '$T/compositions/berceuse.check' && grep -q 'it has tonalite: write the key as key' '$T/compositions/berceuse.check'"
+mkdir -p "$T/compositions/william-op001"
+printf '{"title":"Op 1","slug":"op001-other","created":"2026-08-17T08:01:00Z","updated":"2026-08-17T08:01:00Z","key":"C","clips":[],"sections":[{"name":"A","chords":["Bb","Dm"]},{"name":"B","chords":"F,Bb"}]}\n' > "$T/compositions/william-op001/composition.json"
+$JC check "$T/compositions/william-op001" > "$T/compositions/william.check"
+check "a slug that is not the folder's name is an error: the card links to a page that does not exist" grep -q "^error.*slug — 'op001-other' is not the folder's name 'william-op001'" "$T/compositions/william.check"
+check "section chords are taken as text or as a list, as both readers take them" bash -c "! grep -q 'sections' '$T/compositions/william.check'"
+$JC check --all "$T/compositions" > "$T/compositions/all.check"
+check "check --all reads every folder that holds a composition.json" test "$(cut -f2 "$T/compositions/all.check" | sort -u | wc -l)" -eq 3
+
 echo "── mcp"
 printf '%s\n' \
   '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"selftest","version":"0"}}}' \
@@ -371,9 +405,10 @@ printf '%s\n' \
   '{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"jamai_measure","arguments":{"path":"'"$LW"'"}}}' \
   '{"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"jamai_chords_audio","arguments":{"path":"'"$LW"'","beats_path":"'"$T/beats.json"'"}}}' \
   '{"jsonrpc":"2.0","id":13,"method":"tools/call","params":{"name":"jamai_grid","arguments":{"path":"'"$T/harm.mid"'","bpm":120,"abc_out":"'"$T/mcp-harm.abc"'","author":"A test person"}}}' \
+  '{"jsonrpc":"2.0","id":14,"method":"tools/call","params":{"name":"jamai_composition","arguments":{"folders":["'"$T/compositions/berceuse-pour-jericho"'"]}}}' \
   | jamai-mcp > "$T/mcp.out" 2> "$T/mcp.err"
 check "mcp answers initialize" bash -c "sed -n 1p '$T/mcp.out' | jq -e '.result.serverInfo.name == \"jamai-core\"'"
-check "mcp lists 22 tools" bash -c "sed -n 2p '$T/mcp.out' | jq -e '.result.tools | length == 22'"
+check "mcp lists 23 tools" bash -c "sed -n 2p '$T/mcp.out' | jq -e '.result.tools | length == 23'"
 check "mcp lists the melodies" bash -c "sed -n 3p '$T/mcp.out' | jq -e '.result.isError == false and (.result.content[0].text | test(\"second-light\"))'"
 check "mcp names chords from a MIDI file" bash -c "sed -n 4p '$T/mcp.out' | jq -e '.result.isError == false'"
 check "mcp refuses an unknown tool" bash -c "sed -n 5p '$T/mcp.out' | jq -e '.error.code == -32601'"
@@ -387,7 +422,8 @@ check "mcp measures a recording" bash -c "sed -n 11p '$T/mcp.out' | jq -e '.resu
 check "mcp names the chords and key of a recording" bash -c "sed -n 12p '$T/mcp.out' | jq -e '.result.isError == false and (.result.content[0].text | test(\"E minor\"))'"
 check "mcp tells an agent to listen with its tools before writing a script" bash -c "sed -n 1p '$T/mcp.out' | jq -e '.result.instructions | test(\"jamai_measure\")'"
 check "mcp grid advice names jamai_render, and the score carries the author given" bash -c "sed -n 13p '$T/mcp.out' | jq -e '.result.content[0].text | test(\"jamai_render\") and (test(\"abcm2ps\") | not)' && grep -q '^C:A test person' '$T/mcp-harm.abc'"
-check "a notification gets no answer" test "$(wc -l < "$T/mcp.out")" -eq 13
+check "mcp checks a composition folder and says what the page would show" bash -c "jq -s -e 'map(select(.id == 14)) | .[0].result | .isError == true and (.content[0].text | test(\"undefined\"))' '$T/mcp.out'"
+check "a notification gets no answer" test "$(wc -l < "$T/mcp.out")" -eq 14
 
 echo "── suno"
 check "jamai-suno answers --help through its link" bash -c "jamai-suno --help | grep -q 'prepare,generate,tools,login,status'"

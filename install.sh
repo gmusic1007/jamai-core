@@ -37,7 +37,7 @@ TOOLS=(bin/jamai
        listen/jamai-paroles.py listen/jamai-separe.py listen/jamai-melodie.py
        render/jamai-render render/jamai-musescore render/jamai-tab.py render/jamai-score-video.py render/jamai-scroll.py
        publish/jamai-publish-melody publish/jamai-hub
-       workshop/jamai-legacy
+       workshop/jamai-legacy workshop/jamai-composition
        broadcast/jamai-cast broadcast/jamai-say
        moments/routine
        mcp/jamai-mcp

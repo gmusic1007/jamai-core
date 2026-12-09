@@ -199,6 +199,32 @@ def t_legacy(a):
     return run([sys.executable, tool("workshop/jamai-legacy"), "list"] + [str(d) for d in (a.get("dirs") or [])])
 
 
+def t_composition(a):
+    action = a.get("action") or "check"
+    args = [sys.executable, tool("workshop/jamai-composition"), action]
+    if action == "check":
+        args += [str(f) for f in (a.get("folders") or [])]
+        if a.get("all"):
+            args += ["--all", str(a["all"])]
+    elif action == "new":
+        args += [str(a.get("folder", "")), "--title", str(a.get("title", ""))]
+        if a.get("key"):
+            args += ["--key", str(a["key"])]
+        if a.get("bpm") is not None:
+            args += ["--bpm", str(a["bpm"])]
+        if a.get("notes"):
+            args += ["--notes", str(a["notes"])]
+    elif action == "add":
+        args += [str(a.get("folder", "")), str(a.get("file", ""))]
+        if a.get("label"):
+            args += ["--label", str(a["label"])]
+        if a.get("image"):
+            args.append("--image")
+    else:
+        return "action is check, new or add, not %r" % action, True
+    return run(args)
+
+
 def t_musescore(a):
     args = [tool("render/jamai-musescore")]
     if not a.get("open"):
@@ -422,6 +448,24 @@ TOOLS = [
     ("jamai_legacy_list", "List the ABC sessions written before the package: date, key, meter, tempo, title, path. "
      "Each one can be rendered, opened in MuseScore or published as it is.",
      schema({"dirs": {"type": "array", "items": STR, "description": "Folders to search. Default: JAMAI_LEGACY_DIRS."}}), t_legacy),
+    ("jamai_composition", "Write and check a composition folder's composition.json, the file the Compositions "
+     "page of the Pixel recorder (/compositions) and the Studio read. new: a folder's composition.json "
+     "(title, slug, created, updated, chords, sections, key, bpm, notes, clips). add: a file of the folder in "
+     "clips, or in images for a picture, as {filename, label, addedAt}. check: what a reader would get wrong, "
+     "one line per finding, an error when the page would show \"undefined\" or stop. Fields of your own may sit "
+     "beside these. Use it for every composition folder you create or change.",
+     schema({"action": dict(STR, description="check (default), new or add."),
+             "folders": {"type": "array", "items": STR, "description": "check: the composition folders."},
+             "all": dict(STR, description="check: every folder of this root that holds a composition.json."),
+             "folder": dict(STR, description="new, add: the composition folder. Its name is the slug."),
+             "title": dict(STR, description="new: the title shown on the page."),
+             "key": dict(STR, description="new: the key, as \"Am\" or \"D\"."),
+             "bpm": {"type": "number", "description": "new: the tempo."},
+             "notes": dict(STR, description="new: free text shown with the composition."),
+             "file": dict(STR, description="add: a file inside the folder (a subfolder is allowed)."),
+             "label": dict(STR, description="add: what the file is, shown beside its player."),
+             "image": dict(BOOL, description="add: put it in images. A .png, .jpg or .webp goes there anyway.")}),
+     t_composition),
     ("jamai_musescore", "Convert an ABC or MIDI file to MusicXML through MuseScore and, when open is true, open it "
      "in MuseScore on the person's screen. Chord symbols, lyrics and voice names do not survive the conversion.",
      schema({"path": dict(STR, description="An .abc, .mid or .musicxml file."),
