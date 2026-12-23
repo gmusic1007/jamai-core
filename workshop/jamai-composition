@@ -100,8 +100,8 @@ def media_list(folder, data, field, findings, required):
         if not os.path.isfile(os.path.join(folder, name)):
             findings.append(("error", where, "%s is not in the folder: its player answers 404" % name))
         if "/" in name and field in ("clips", "images"):
-            findings.append(("warn", where, "%s is in a subfolder: the Compositions page does not encode "
-                             "the '/' in its address and answers 404 (the Studio plays it)" % name))
+            findings.append(("warn", where, "%s is in a subfolder: older Compositions pages do not encode "
+                             "the '/' in its address and return 404" % name))
         if not isinstance(item.get("label", ""), str):
             findings.append(("error", where, "label is not text"))
         if "addedAt" in item and not is_iso(item["addedAt"]):
@@ -224,7 +224,7 @@ def cmd_add(args):
     write(folder, data)
     print("%s\t%s" % (field, name))
     if "/" in name and field in ("clips", "images"):
-        print("warn\t%s is in a subfolder: the Compositions page answers 404 for it (the Studio plays it)" % name)
+        print("warn\t%s is in a subfolder: older Compositions pages return 404 for it" % name)
     return 0
 
 

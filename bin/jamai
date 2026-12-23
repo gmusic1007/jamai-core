@@ -10,6 +10,7 @@
 #   jamai doctor                 which tools are present, which are missing, and what stops working
 #   jamai listen-setup [--dry-run]  install the optional listening libraries (lyrics, separation,
 #                                   melody) into JAMAI_LISTEN_VENV, at the versions of listen/requirements.txt
+#   jamai stems                  render a beat and stems from an arrangement JSON
 #   jamai tools                  the commands this package installs
 #   jamai version
 #
@@ -290,8 +291,8 @@ cmd_doctor() {
   tool    video   ffmpeg       ffmpeg         "no score video"
   tool    video   convert      imagemagick    "no score video"
   tool    measure python3      python3        "none of the listen/ and render/ tools run"
-  pytool  measure numpy        python3-numpy  "jamai-measure, jamai-chords-audio, jamai-grille and jamai-scroll stop"
-  pytool  measure scipy        python3-scipy  "jamai-score-video stops"
+  pytool  measure numpy        python3-numpy  "jamai-measure, jamai-chords-audio, jamai-grille, jamai-scroll and jamai-stems stop"
+  pytool  measure scipy        python3-scipy  "jamai-score-video and jamai-stems stop"
   pytool  measure PIL          python3-pil    "jamai-tab, jamai-scroll and jamai-score-video stop"
   tool    listen  ffmpeg       ffmpeg         "listen/ reads only 16-bit WAV: no m4a, mp3 or video"
   listen_venv
@@ -330,6 +331,7 @@ listen/     jamai-midi.py           MIDI to a note-by-note listing and ABC
             jamai-separe.py         the voice apart from the accompaniment     (jamai listen-setup)
             jamai-melodie.py        the notes of a sung line, as MIDI          (jamai listen-setup)
 render/     jamai-render            ABC to MIDI, WAV, MP3 and an engraved score
+            jamai-stems             electro-house beat, MP3 and seven instrument stems
             jamai-musescore         open a melody in MuseScore as an editable score
             jamai-tab.py            six-line guitar tablature from ABC
             jamai-score-video.py    score video, one system at a time
@@ -337,6 +339,7 @@ render/     jamai-render            ABC to MIDI, WAV, MP3 and an engraved score
 publish/    jamai-publish-melody    render an ABC melody and add it to the melody page
             jamai-hub               the service: melody page, subscriptions, webhook delivery
 workshop/   jamai-legacy            ABC sessions written before the package, ready to open or publish
+            jamai-composition       create, add media to, or check a composition card
 broadcast/  jamai-cast              an HTML page on a Chromecast screen
             jamai-say               a spoken sentence on a Chromecast speaker
 moments/    routine                 a named moment of the house: its screen, speaker and posture
@@ -352,6 +355,7 @@ case "${1:-}" in
   listen-setup) shift; cmd_listen_setup "$@" ;;
   tools)   cmd_tools ;;
   version|--version|-V) echo "jamai-core $(cat "$ROOT/VERSION" 2>/dev/null || echo unknown)" ;;
+  stems)   shift; exec "$ROOT/render/jamai-stems" "$@" ;;
   hub)     shift; exec "$ROOT/publish/jamai-hub" "$@" ;;
   mcp)     shift; exec "$ROOT/mcp/jamai-mcp" "$@" ;;
   ''|-h|--help|help) sed -n '2,/^set -uo/p' "${BASH_SOURCE[0]}" | sed -e 's/^# \{0,1\}//' -e '/^set -uo/d' ;;

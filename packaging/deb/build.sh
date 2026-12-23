@@ -51,8 +51,8 @@ Version: $VERSION
 Architecture: all
 Maintainer: gmusic1007 <204083825+gmusic1007@users.noreply.github.com>
 Installed-Size: $size_kb
-Depends: bash, python3, abcmidi, fluidsynth, fluid-soundfont-gm, lame, ffmpeg, jq, curl
-Recommends: abcm2ps, librsvg2-bin, imagemagick, python3-numpy, python3-scipy, python3-pil
+Depends: bash, python3, abcmidi, fluidsynth, fluid-soundfont-gm, lame, ffmpeg, jq, curl, python3-numpy, python3-scipy
+Recommends: abcm2ps, librsvg2-bin, imagemagick, python3-pil
 Provides: jamai-core
 Replaces: jamai-core (<< 0.4.2)
 Breaks: jamai-core (<< 0.4.2)
