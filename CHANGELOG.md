@@ -22,6 +22,14 @@ Branch `composition-schema-261209`, from `main`. Report:
   one error (`william-op001`, whose slug is not its folder's name, so its card leads to a 404),
   22 without a key, 7 clips in a subfolder that the page cannot play.
 
+## Unreleased · Electro-house stems and composition tools on Eury
+
+- **`jamai-stems --style electro-house` (MCP `jamai_stems`).** Render an arrangement as
+  stereo WAV, MP3 and seven instrument stems with NumPy, SciPy and FFmpeg. The
+  existing ABC and SoundFont pipeline keeps its own entry point.
+- The Debian package and direct installer put `jamai-composition` and `jamai-stems`
+  on the command path together with their MCP server.
+
 ## 0.5.0: listen/ hears a recording (2026-11-27)
 
 Merged from branch `listen-analyse-261127` and pushed to `main` on Gérico's approval, the same

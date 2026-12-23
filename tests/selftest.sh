@@ -371,7 +371,7 @@ $JC add "$T/compositions/berceuse-test" finale.mp3 --label "Version finale" > /d
 $JC add "$T/compositions/berceuse-test" score.png --label "Partition" > /dev/null
 $JC add "$T/compositions/berceuse-test" variations/v2.mp3 --label "Variation 2" > "$T/compositions/add-sub.log"
 check "add puts a clip and a picture as {filename, label, addedAt}" jq -e '[.clips[].filename] == ["finale.mp3", "variations/v2.mp3"] and .images[0].filename == "score.png" and .clips[0].label == "Version finale" and (.clips[0].addedAt | test("Z$"))' "$T/compositions/berceuse-test/composition.json"
-check "add says the Compositions page cannot play a clip in a subfolder" grep -q '^warn	variations/v2.mp3 is in a subfolder' "$T/compositions/add-sub.log"
+check "add warns about 404s in older Compositions pages" grep -q '^warn	variations/v2.mp3 is in a subfolder' "$T/compositions/add-sub.log"
 check "a clip in a subfolder is a warning, not an error" bash -c "$JC check '$T/compositions/berceuse-test' | grep -q '^warn.*clips\[1\]' && $JC check '$T/compositions/berceuse-test' > /dev/null"
 mkdir -p "$T/compositions/berceuse-pour-jericho"
 cp "$ROOT/tests/berceuse-composition-261209.json" "$T/compositions/berceuse-pour-jericho/composition.json"
@@ -388,6 +388,11 @@ check "a slug that is not the folder's name is an error: the card links to a pag
 check "section chords are taken as text or as a list, as both readers take them" bash -c "! grep -q 'sections' '$T/compositions/william.check'"
 $JC check --all "$T/compositions" > "$T/compositions/all.check"
 check "check --all reads every folder that holds a composition.json" test "$(cut -f2 "$T/compositions/all.check" | sort -u | wc -l)" -eq 3
+
+echo "── electro-house"
+jamai stems --style electro-house --arrangement "$ROOT/examples/electro-house.json" --out "$T/house" > "$T/house.log" 2>&1
+check "electro-house renders WAV, MP3 and seven stems" bash -c 'test -s "$1/beat.wav" && test -s "$1/beat.mp3" && test "$(find "$1/stems" -name "*.wav" | wc -l)" -eq 7' _ "$T/house"
+check "electro-house will not overwrite a render" bash -c '! jamai-stems --style electro-house --arrangement "$1" --out "$2" >/dev/null 2>&1' _ "$ROOT/examples/electro-house.json" "$T/house"
 
 echo "── mcp"
 printf '%s\n' \
@@ -408,7 +413,7 @@ printf '%s\n' \
   '{"jsonrpc":"2.0","id":14,"method":"tools/call","params":{"name":"jamai_composition","arguments":{"folders":["'"$T/compositions/berceuse-pour-jericho"'"]}}}' \
   | jamai-mcp > "$T/mcp.out" 2> "$T/mcp.err"
 check "mcp answers initialize" bash -c "sed -n 1p '$T/mcp.out' | jq -e '.result.serverInfo.name == \"jamai-core\"'"
-check "mcp lists 23 tools" bash -c "sed -n 2p '$T/mcp.out' | jq -e '.result.tools | length == 23'"
+check "mcp lists 24 tools including electro-house" jq -se '.[1].result.tools | length == 24 and any(.[]; .name == "jamai_stems")' "$T/mcp.out"
 check "mcp lists the melodies" bash -c "sed -n 3p '$T/mcp.out' | jq -e '.result.isError == false and (.result.content[0].text | test(\"second-light\"))'"
 check "mcp names chords from a MIDI file" bash -c "sed -n 4p '$T/mcp.out' | jq -e '.result.isError == false'"
 check "mcp refuses an unknown tool" bash -c "sed -n 5p '$T/mcp.out' | jq -e '.error.code == -32601'"

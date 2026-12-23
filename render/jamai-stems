@@ -1,0 +1,116 @@
+#!/usr/bin/env python3
+"""Render a local beat and instrument stems from an arrangement JSON."""
+
+import argparse
+import json
+from pathlib import Path
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+
+
+ROLES = ('intro', 'verse', 'build', 'chorus', 'break', 'outro')
+
+
+def number(value, lo, hi):
+    return type(value) in (int, float) and lo <= value <= hi
+
+
+def midi(value, hi=127):
+    return type(value) is int and 0 <= value <= hi
+
+
+def load_arrangement(path):
+    data = json.loads(path.read_text(encoding='utf-8'))
+    if not isinstance(data, dict) or not number(data.get('bpm'), 60, 200):
+        raise ValueError('bpm must be a number from 60 to 200')
+    harmony = data.get('harmony')
+    if not isinstance(harmony, dict) or not harmony:
+        raise ValueError('harmony must map chord names to voicings')
+    for chord, voicing in harmony.items():
+        if not isinstance(voicing, list) or len(voicing) != 3:
+            raise ValueError(f'{chord}: expected [bass MIDI note, pad notes, four pluck notes]')
+        root, pads, pluck = voicing
+        if not midi(root, 115) or not isinstance(pads, list) or not 1 <= len(pads) <= 6:
+            raise ValueError(f'{chord}: expected a bass MIDI note (0–115) and 1–6 pad notes')
+        if not isinstance(pluck, list) or len(pluck) != 4:
+            raise ValueError(f'{chord}: expected four pluck notes')
+        if not all(midi(note) for note in pads + pluck):
+            raise ValueError(f'{chord}: pad and pluck MIDI notes must be integers from 0 to 127')
+
+    sections = data.get('sections')
+    if not isinstance(sections, list) or not sections:
+        raise ValueError('sections must contain at least one section')
+    arrangement = []
+    for section in sections:
+        if not isinstance(section, dict) or section.get('role') not in ROLES:
+            raise ValueError(f'section role must be one of {", ".join(ROLES)}')
+        chords = section.get('chords')
+        if not isinstance(chords, list) or not chords:
+            raise ValueError('each section needs a list of chords, one per bar')
+        for chord in chords:
+            if not isinstance(chord, str) or chord not in harmony:
+                raise ValueError(f'no voicing for chord {chord!r}')
+        arrangement.append((section['role'], chords))
+    if sum(len(chords) for _, chords in arrangement) * 240 / data['bpm'] > 360:
+        raise ValueError('the arrangement may be up to six minutes long')
+
+    lead = data.get('lead', [])
+    if not isinstance(lead, list) or len(lead) not in (0, 4):
+        raise ValueError('lead must be empty or contain a repeating four-bar phrase')
+    for bar in lead:
+        if not isinstance(bar, list):
+            raise ValueError('each lead bar must be a list of notes')
+        for note in bar:
+            if not isinstance(note, list) or len(note) != 3:
+                raise ValueError('each lead note needs [start beat, duration in beats, MIDI pitch]')
+            at, duration, pitch = note
+            if not number(at, 0, 4) or not number(duration, .01, 4) or at + duration > 4 or not midi(pitch):
+                raise ValueError('each lead note needs a valid MIDI pitch and must fit within its bar')
+
+    seed = data.get('seed', 0)
+    if type(seed) is not int or seed < 0:
+        raise ValueError('seed must be a nonnegative integer')
+    return data['bpm'], harmony, arrangement, lead, seed
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--style', required=True, choices=['electro-house'])
+    parser.add_argument('--arrangement', required=True, type=Path, help='arrangement JSON file')
+    parser.add_argument('--out', required=True, type=Path, help='new directory for beat.wav, beat.mp3 and stems/')
+    args = parser.parse_args()
+    try:
+        settings = load_arrangement(args.arrangement)
+        out = args.out.expanduser().absolute()
+        if out.exists() or out.is_symlink():
+            raise FileExistsError(f'output already exists: {out}')
+        # Resolve a command installed as a symlink into the renderer directory.
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        try:
+            from electro_house import ElectroHouse
+        except ImportError as exc:
+            raise RuntimeError('electro-house requires Python NumPy and SciPy') from exc
+
+        out.parent.mkdir(parents=True, exist_ok=True)
+        with TemporaryDirectory(prefix='.jamai-stems-', dir=out.parent) as tmp:
+            stage = Path(tmp) / 'render'
+            stage.mkdir()
+            summary = ElectroHouse(*settings).render(stage)
+            subprocess.run(['ffmpeg', '-nostdin', '-hide_banner', '-loglevel', 'error',
+                            '-i', str(stage / 'beat.wav'), '-b:a', '160k', str(stage / 'beat.mp3')], check=True)
+            out.mkdir()
+            try:
+                stage.rename(out)
+            except OSError:
+                out.rmdir()
+                raise
+    except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as exc:
+        parser.exit(1, f'jamai-stems: {exc}\n')
+    print(f'{args.style} | {summary}')
+    for name in ('beat.wav', 'beat.mp3', 'stems'):
+        print(out / name)
+
+
+if __name__ == '__main__':
+    main()

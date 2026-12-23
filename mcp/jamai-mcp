@@ -68,6 +68,11 @@ def t_render(a):
     return run(args + ["-"], stdin=str(a["abc"]))
 
 
+def t_stems(a):
+    return run(py("render/jamai-stems") + ["--style", a["style"],
+                                         "--arrangement", a["arrangement_path"], "--out", a["out"]])
+
+
 def t_midi_notes(a):
     return run([sys.executable, tool("listen/jamai-midi.py"), str(a["midi_path"])])
 
@@ -328,6 +333,12 @@ TOOLS = [
      "Publishes nothing. Returns the path of each file written.",
      schema({"abc": dict(STR, description="The ABC source, with X:, T:, M:, L:, K: headers."),
              "name": dict(STR, description="File name stem. Default: the slug of the T: title.")}, ["abc"]), t_render),
+    ("jamai_stems", "Render an electro-house beat and seven stems locally from an arrangement JSON. "
+     "See the JamAI Core README for the arrangement format. Returns WAV and MP3 paths.",
+     schema({"style": {"type": "string", "enum": ["electro-house"]},
+             "arrangement_path": dict(STR, description="Path to the arrangement JSON."),
+             "out": dict(STR, description="New output directory.")},
+            ["style", "arrangement_path", "out"]), t_stems),
     ("jamai_midi_notes", "List the notes of a MIDI file one by one: time, duration, pitch, ABC spelling, velocity.",
      schema({"midi_path": STR}, ["midi_path"]), t_midi_notes),
     ("jamai_chords", "Name the chord sounding on every beat of a MIDI file. Use it to check a harmony "

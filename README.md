@@ -84,6 +84,32 @@ jamai-publish-melody examples/first-light.abc    # add it to your melody page
 A soft arrangement renders quiet. `--gain-db 10` (or `JAMAI_GAIN_DB`) lifts both the WAV and the MP3.
 The gain is linear with no limiter, so measure the peak before going far: a loud piece can clip.
 
+### Electro-house beats
+
+```sh
+jamai-stems --style electro-house --arrangement examples/electro-house.json --out ./my-beat
+```
+
+`jamai stems` accepts the same arguments. In MCP, call `jamai_stems` with `style`,
+`arrangement_path` and `out`. Supply an arrangement JSON and a new output directory.
+The renderer writes stereo `beat.wav`, `beat.mp3` and seven WAV files under
+`stems/`. It uses Python with NumPy and SciPy, and FFmpeg for MP3.
+The ABC renderer continues to handle SoundFont renders.
+
+Start from [the example arrangement](examples/electro-house.json). Set `bpm`
+(60–200) and give each chord a voicing with three entries: a bass MIDI note,
+one to six pad MIDI notes, and four MIDI notes in pluck order. Add sections
+with roles `intro`, `verse`, `build`, `chorus`, `break` or `outro` and one chord
+name per 4/4 bar, up to six minutes. An optional `lead` contains four bars
+of notes as `[start beat, duration in beats, MIDI note]`, counting from beat
+zero in each bar. The optional integer `seed` makes the percussion and
+effects repeatable.
+
+`jamai-composition check ./song-folder` validates a card without writing.
+The Debian package and source installer provide this command and the
+`jamai_composition` MCP tool through the same install.
+
+
 ## Settings
 
 Three sources, first match wins: the environment, then `~/.config/jamai/jamai.env`, then the
