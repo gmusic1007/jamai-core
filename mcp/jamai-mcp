@@ -97,6 +97,17 @@ def t_measure(a):
     return run(args)
 
 
+def t_beats(a):
+    args = py("listen/jamai-beats.py") + [str(a["path"])]
+    for key, flag in (("model", "--modele"), ("device", "--device"), ("source", "--source"),
+                      ("json_out", "--json-out")):
+        if a.get(key) is not None:
+            args += [flag, str(a[key])]
+    if a.get("json"):
+        args.append("--json")
+    return run(args, timeout=900)
+
+
 def t_chords_audio(a):
     args = py("listen/jamai-chords-audio.py") + [str(a["path"])]
     for key, flag in (("beats_path", "--temps"), ("window", "--fenetre"), ("beats_per_bar", "--temps-par-mesure"),
@@ -354,6 +365,15 @@ TOOLS = [
              "json_out": dict(STR, description="Write everything (activity, tempo candidates, beats, key) to "
                               "this JSON file, besides the report."),
              "json": dict(BOOL, description="Everything as JSON.")}, ["path"]), t_measure),
+    ("jamai_beats", "Optional Beat This! beat and downbeat grid for an audio file, on CPU by default. "
+     "json_out writes the beats file for jamai_chords_audio and jamai_grid. Pass first_bar_s from this file "
+     "as first_bar to jamai_grid. Needs jamai listen-setup and the MIT final0 checkpoint.",
+     schema({"path": dict(STR, description="The mix or stem to analyze."),
+             "model": dict(STR, enum=["final0"]),
+             "device": dict(STR, enum=["cpu", "cuda"]),
+             "source": dict(STR, description="mix, stem, or stem:<name>. Labels the audio file supplied."),
+             "json_out": dict(STR, description="Write a --temps-compatible JSON file."),
+             "json": dict(BOOL, description="Return the JSON in the tool result.")}, ["path"]), t_beats),
     ("jamai_chords_audio", "LISTEN, step 2: the chords of a recording beat by beat, merged into chord changes, a "
      "bar grid in triads and dominant sevenths (| Em | Em | B7 | B7 |), then the same grid with the extensions it "
      "proposes (sus, add9, maj7, 6) to check by ear, its pickup and any irregular bar, and the key decided two ways "
@@ -362,7 +382,7 @@ TOOLS = [
      "take, 73 % of chord roots right on the stem and 68 % on the mix; the grid found 20 of 35 reference bar lines "
      "on the stem and 2 on the mix. Trust root and major/minor; check 7ths, 9ths and sus by ear. Numpy only.",
      schema({"path": dict(STR, description="The recording, ideally accompagnement.wav from jamai_separate."),
-             "beats_path": dict(STR, description="Beats JSON from jamai_measure beats_out. Default: detected here."),
+             "beats_path": dict(STR, description="Beats JSON from jamai_measure or jamai_beats. Default: detected here."),
              "window": {"type": "number", "description": "Fixed windows of this many seconds instead of beats."},
              "beats_per_bar": dict(INT, description="Default 4; 3 for a waltz."),
              "smoothing": {"type": "number", "description": "Cost of a chord change. Default 0.2; 0 = each beat alone."},
@@ -384,7 +404,7 @@ TOOLS = [
              "grid": dict(STR, description="Impose the grid: « 4/4 · croche », « 6/8 · croche »…"),
              "pickup": dict(INT, description="Impose the pickup, in grid units."),
              "bpm": {"type": "number", "description": "Impose the pulse: the tempo from jamai_measure."},
-             "beats_path": dict(STR, description="Beats JSON from jamai_measure beats_out: each onset is placed on "
+             "beats_path": dict(STR, description="Beats JSON from jamai_measure or jamai_beats: each onset is placed on "
                                 "the beats heard. Better than bpm on a live take."),
              "first_bar": {"type": "number", "description": "Impose where bar 1 falls (s), e.g. first_bar_s of "
                            "jamai_chords_audio. Without it, the tool says when it cannot tell beat 1."},
