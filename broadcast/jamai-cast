@@ -114,9 +114,11 @@ serveur_assure(){
   local hote="$1" chemin="${2:-}"
   if serveur_vivant "$hote" "$chemin"; then return 0; fi
   say "… demarrage du serveur de visuels sur $hote:$PORT  (racine $WEB)"
-  # </dev/null : sans lui, l'outil qui a lance jamai-cast attend le serveur.
-  ( cd "$WEB" && setsid nohup python3 -m http.server "$PORT" --bind "$hote" \
-      >>"$HTTPLOG" 2>&1 </dev/null & )
+  # exec, et le & hors des parentheses : sinon un bash intermediaire attend le
+  # serveur en gardant la sortie de l'appelant ouverte, et l'outil qui a lance
+  # jamai-cast attend avec lui (mesure 2026-12-26 : 128 s au lieu de 1 s).
+  ( cd "$WEB" && exec setsid nohup python3 -m http.server "$PORT" --bind "$hote" \
+      >>"$HTTPLOG" 2>&1 </dev/null ) &
   local i
   for i in 1 2 3 4 5 6 7 8 9 10; do
     serveur_vivant "$hote" "$chemin" && return 0
