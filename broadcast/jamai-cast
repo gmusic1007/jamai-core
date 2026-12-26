@@ -100,19 +100,30 @@ ip_appareil(){
 notre_ip(){ ip -4 route get "$1" 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -1; }
 
 # --- le serveur, persistant -------------------------------------------------
-serveur_vivant(){ ss -lntH "sport = :$PORT" 2>/dev/null | grep -q LISTEN; }
+# Piege n°5 (2026-12-25) : « quelqu'un ecoute sur le port » ne veut pas dire
+# « l'appareil peut tirer la page ». Un autre service (sugi-cast) a pris
+# 127.0.0.1:8899 au demarrage d'eury ; l'ancien test voyait un LISTEN, ne
+# demarrait rien, et la tele demandait une adresse ou personne ne repondait.
+# On teste donc ce que l'appareil fera : notre adresse, notre port, notre page.
+# HEAD et non GET, pour que le test ne compte jamais comme une preuve.
+serveur_vivant(){
+  local hote="$1" chemin="${2:-}"
+  curl -fsS -I -o /dev/null --max-time 2 "http://$hote:$PORT/$chemin" 2>/dev/null
+}
 serveur_assure(){
-  local hote="$1"
-  if serveur_vivant; then return 0; fi
+  local hote="$1" chemin="${2:-}"
+  if serveur_vivant "$hote" "$chemin"; then return 0; fi
   say "… demarrage du serveur de visuels sur $hote:$PORT  (racine $WEB)"
+  # </dev/null : sans lui, l'outil qui a lance jamai-cast attend le serveur.
   ( cd "$WEB" && setsid nohup python3 -m http.server "$PORT" --bind "$hote" \
-      >>"$HTTPLOG" 2>&1 & )
+      >>"$HTTPLOG" 2>&1 </dev/null & )
   local i
   for i in 1 2 3 4 5 6 7 8 9 10; do
-    serveur_vivant && return 0
+    serveur_vivant "$hote" "$chemin" && return 0
     sleep 0.4
   done
-  serveur_vivant || die "le serveur n'a pas demarre — voir $HTTPLOG"
+  serveur_vivant "$hote" "$chemin" \
+    || die "personne ne sert $WEB sur $hote:$PORT — voir $HTTPLOG et : ss -ltnp 'sport = :$PORT'"
 }
 
 # --- sous-commandes ---------------------------------------------------------
@@ -121,8 +132,8 @@ case "${1:-}" in
     ip=$(ip_appareil); mien=$(notre_ip "$ip")
     say "appareil : $DEVICE @ $ip"
     say "nous     : $mien"
-    if serveur_vivant; then say "serveur  : VIVANT sur :$PORT (racine $WEB)"
-    else say "serveur  : arrete"; fi
+    if serveur_vivant "$mien"; then say "serveur  : VIVANT sur $mien:$PORT (racine $WEB)"
+    else say "serveur  : personne ne sert $mien:$PORT (un autre service peut tenir le port ailleurs : ss -ltnp 'sport = :$PORT')"; fi
     say "--- etat de l'appareil ---"
     timeout 30 "$CATT" -d "$DEVICE" status 2>&1
     say "--- 3 dernieres requetes de l'appareil ---"
@@ -151,7 +162,7 @@ else
   [ "$(readlink -f "$SRC")" = "$(readlink -f "$WEB/$NOM")" ] || cp "$SRC" "$WEB/$NOM"
   URL="http://$MIEN:$PORT/$NOM"
   CHEMIN_ATTENDU="GET /$NOM"
-  serveur_assure "$MIEN"
+  serveur_assure "$MIEN" "$NOM"
 fi
 
 # Piege n°2 : toujours liberer l'appareil avant cast_site, sinon ca pend.
@@ -161,7 +172,8 @@ say "→ $DEVICE  ←  $URL"
 ( timeout 90 "$CATT" -d "$DEVICE" cast_site "$URL" >"$STATE/dernier-cast.log" 2>&1 & )
 
 # Piege n°4 : on attend la PREUVE, pas la fin de la commande.
-compte(){ local n; n=$(grep -cF "$1" "$HTTPLOG" 2>/dev/null); printf '%s' "${n:-0}"; }
+# Seules comptent les requetes de l'appareil lui-meme, pas celles d'eury.
+compte(){ local n; n=$(grep -F "$IP - - " "$HTTPLOG" 2>/dev/null | grep -cF "$1"); printf '%s' "${n:-0}"; }
 
 if [ -n "$CHEMIN_ATTENDU" ]; then
   avant=$(compte "$CHEMIN_ATTENDU")
@@ -172,7 +184,7 @@ if [ -n "$CHEMIN_ATTENDU" ]; then
     apres=$(compte "$CHEMIN_ATTENDU")
     if [ "$apres" -gt "$avant" ]; then
       say "✓ PREUVE : l'appareil a tiré la page"
-      grep -F "$CHEMIN_ATTENDU" "$HTTPLOG" | tail -1 | sed 's/^/    /'
+      grep -F "$IP - - " "$HTTPLOG" | grep -F "$CHEMIN_ATTENDU" | tail -1 | sed 's/^/    /'
       # On LIT la zone dans la feuille de style au lieu de l'affirmer : elle
       # change chaque fois que Jerry demande de rentrer un peu.
       zl=$(sed -n 's/.*--sure-l: *\([0-9]*\)px.*/\1/p' "$WEB/_socle.css" | head -1)
