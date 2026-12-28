@@ -218,17 +218,18 @@ piptool() { # piptool GROUP BINARY PIP_NAME "what stops working"
 }
 
 listen_venv() {  # the optional listening libraries, in JAMAI_LISTEN_VENV
-  local py="${JAMAI_LISTEN_VENV:-}/bin/python" m out
+  local py="${JAMAI_LISTEN_VENV:-}/bin/python" m out cache
   if [ -z "${JAMAI_LISTEN_VENV:-}" ] || [ ! -x "$py" ]; then
     printf 'MISSING  %-8s %-13s %s — %s\n' listen+ venv "jamai listen-setup" \
-      "no lyrics (jamai-paroles), no separation (jamai-separe), no melody (jamai-melodie)"
+      "no lyrics (jamai-paroles), no separation (jamai-separe), no melody (jamai-melodie), no Beat This! grid (jamai-beats)"
     count_missing listen+; return
   fi
   printf 'ok       %-8s %-13s %s\n' listen+ venv "$JAMAI_LISTEN_VENV"
   out="$("$py" - <<'PY' 2>/dev/null
 import importlib.util
 for m, what in (("faster_whisper", "jamai-paroles"), ("demucs", "jamai-separe"), ("torch", "jamai-separe"),
-                ("basic_pitch", "jamai-melodie"), ("onnxruntime", "jamai-melodie"), ("librosa", "jamai-melodie --methode pyin")):
+                ("basic_pitch", "jamai-melodie"), ("onnxruntime", "jamai-melodie"), ("librosa", "jamai-melodie --methode pyin"),
+                ("pretty_midi", "jamai-quantize"), ("beat_this", "jamai-beats")):
     print(m, "ok" if importlib.util.find_spec(m) else "missing", what)
 PY
 )"
@@ -237,6 +238,16 @@ PY
     if [ "$state" = ok ]; then printf 'ok       %-8s %-13s in the listen venv\n' listen+ "$m"
     else printf 'MISSING  %-8s %-13s %s — %s stops\n' listen+ "$m" "jamai listen-setup" "$what"; count_missing listen+; fi
   done <<<"$out"
+  if grep -q '^beat_this ok ' <<<"$out"; then
+    cache="$("$py" - "$ROOT/lib" <<'PYCODE'
+import sys
+sys.path.insert(0, sys.argv[1])
+from jamai_beat_this import checkpoint_path
+print("yes" if checkpoint_path().is_file() else "no")
+PYCODE
+)"
+    printf 'ok       %-8s %-13s %s\n' listen+ beat-this "installed, checkpoint cached: $cache"
+  fi
 }
 
 cmd_listen_setup() {
@@ -268,10 +279,11 @@ cmd_listen_setup() {
   "$venv/bin/python" - <<'PY' || die "the libraries installed but do not import"
 import logging; logging.disable(logging.WARNING)
 import faster_whisper, demucs, torch, basic_pitch, onnxruntime, librosa
+from beat_this.inference import File2Beats
 print("  ok: faster-whisper %s · demucs %s · torch %s · basic-pitch · onnxruntime %s · librosa %s"
       % (faster_whisper.__version__, demucs.__version__, torch.__version__, onnxruntime.__version__, librosa.__version__))
 PY
-  echo "jamai listen-setup: done. jamai-paroles.py, jamai-separe.py and jamai-melodie.py use $venv on their own."
+  echo "jamai listen-setup: done. jamai-paroles.py, jamai-separe.py, jamai-melodie.py, jamai-beats.py and jamai-quantize.py use $venv on their own."
 }
 
 cmd_doctor() {
@@ -330,6 +342,8 @@ listen/     jamai-midi.py           MIDI to a note-by-note listing and ABC
             jamai-paroles.py        lyrics of a recording, word by word        (jamai listen-setup)
             jamai-separe.py         the voice apart from the accompaniment     (jamai listen-setup)
             jamai-melodie.py        the notes of a sung line, as MIDI          (jamai listen-setup)
+            jamai-beats.py          Beat This! beats and downbeats             (jamai listen-setup)
+            jamai-quantize.py       put performance MIDI on the measured grid  (jamai listen-setup)
 render/     jamai-render            ABC to MIDI, WAV, MP3 and an engraved score
             jamai-stems             electro-house beat, MP3 and seven instrument stems
             jamai-musescore         open a melody in MuseScore as an editable score

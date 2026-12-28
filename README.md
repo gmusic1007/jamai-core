@@ -63,9 +63,29 @@ lame ffmpeg jq librsvg2-bin imagemagick python3-numpy python3-scipy python3-pil`
 a screen and a speaker: `pipx install catt edge-tts`. Tested on Ubuntu. Other systems are untested.
 
 The listening tools that separate a voice, transcribe lyrics or a melody need libraries too heavy
-for every install (faster-whisper, Demucs, basic-pitch). `jamai listen-setup` puts them, at
+for every install (faster-whisper, Demucs, basic-pitch, Beat This!). `jamai listen-setup` puts them, at
 versions measured together ([`listen/requirements.txt`](listen/requirements.txt)), in one Python
-environment of their own (`JAMAI_LISTEN_VENV`). The other listening tools need numpy only.
+environment of their own (`JAMAI_LISTEN_VENV`). The core measure, chords and grid commands use NumPy.
+
+### Experimental Beat This! grid
+
+Run `jamai listen-setup`, then point `jamai-beats.py` at the mix or pass a stem path with
+`--source stem:<name>`. CPU is the default. `--device cuda` selects an available GPU.
+The first run downloads the MIT-licensed `final0` checkpoint. `jamai doctor` shows whether
+it is cached. Check the grid's reported tempo changes and unusual downbeats before scoring.
+
+```bash
+jamai-beats.py take.wav --json-out beats.json
+jamai-chords-audio.py take.wav --temps beats.json --json-out chords.json
+jamai-grille.py performance.mid --temps beats.json --accords chords.json \
+  --premiere-barre "$(jq -er .first_bar_s beats.json)" --json-out grid.json
+jamai-quantize.py performance.mid --temps beats.json --grille grid.json \
+  --accords chords.json --mid quantized.mid --json-out quantization.json
+jamai-musescore --export musicxml --out score quantized.mid
+```
+
+Listen to the result and check the written score. The ordinary `jamai-measure` and ABC
+workflow remains available as the default. See [the third-party notes](THIRD-PARTY.md).
 
 MuseScore is not needed for the commands above. To add it, and to let an agent change the score open
 on your screen: [MuseScore: activate it, step by step](#musescore-activate-it-step-by-step).
@@ -292,7 +312,7 @@ claude plugin install jamai@jamai-core
 ```
 
 `jamai-mcp` offers twenty-two tools over stdio: `jamai_doctor`, `jamai_config`, `jamai_render`,
-`jamai_midi_notes`, `jamai_chords`, for a recording `jamai_measure`, `jamai_chords_audio`,
+`jamai_midi_notes`, `jamai_chords`, for a recording `jamai_measure`, `jamai_beats` (experimental), `jamai_chords_audio`,
 `jamai_grid`, `jamai_separate`, `jamai_lyrics` and `jamai_melody`, then `jamai_tab`, `jamai_legacy_list`, `jamai_musescore`,
 `jamai_publish_melody`, `jamai_list_melodies`, `jamai_events`, and for the score open in MuseScore,
 `musescore_live_status`, `musescore_get_score`, `musescore_live`, `musescore_export` and
@@ -313,6 +333,8 @@ by name.
 | | `jamai-chords.py` | the chord sounding on each beat of a MIDI file |
 | | `jamai-chords-audio.py` | chords, bar grid and key from a recording |
 | | `jamai-measure.py` | tempo, beats, structure, pitch and timbre of a recording |
+| | `jamai-beats.py` | experimental Beat This! grid with beats and downbeats (`jamai listen-setup`) |
+| | `jamai-quantize.py` | snap performance MIDI to a measured grid for MuseScore (`jamai listen-setup`) |
 | | `jamai-grille.py` | measure the bar grid before writing the score |
 | | `jamai-separe.py` | the voice apart from the accompaniment, with Demucs (`jamai listen-setup`) |
 | | `jamai-paroles.py` | lyrics of a recording, word by word, with faster-whisper (`jamai listen-setup`) |

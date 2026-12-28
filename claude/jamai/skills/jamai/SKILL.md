@@ -37,6 +37,8 @@ package that brings it, and what stops working without it.
 When a person asks what is in a recording (a take, a live video, a phone memo), use these
 before writing any analysis script of your own. Each one was measured on a real take, and each
 says what it cannot hear. The MCP names are in brackets.
+For a proof run, `jamai_beats` can supply the same beats JSON and a first downbeat.
+Pass that time as `first_bar` to `jamai_grid` and inspect the experiment before using its MIDI.
 
 0. **A song with singing: separate first.** `jamai-separe.py take.wav` (`jamai_separate`) writes
    `voix.wav` and `accompagnement.wav`. A melody under a guitar is lost (12 % of note onsets

@@ -1,7 +1,7 @@
 """jamai_extras — the optional listening libraries, and the Python that holds them.
 
-Three listen/ tools need libraries too heavy to ask of every install: faster-whisper (lyrics),
-Demucs (separating the voice from the guitar) and basic-pitch (the notes of a sung line).
+Some listen/ tools use optional libraries: faster-whisper, Demucs, basic-pitch,
+Beat This! and pretty_midi.
 `jamai listen-setup` installs them, at the versions measured together in
 listen/requirements.txt, into one virtual environment: JAMAI_LISTEN_VENV.
 
@@ -39,8 +39,9 @@ def require(modules, what):
     if not lack:
         return
     py = listen_python()
-    here = os.path.realpath(sys.executable)
-    if py and os.path.realpath(py) != here and not os.environ.get("JAMAI_LISTEN_REEXEC"):
+    # Two venv interpreters can resolve to the same base binary.
+    here = os.path.dirname(os.path.abspath(sys.executable))
+    if py and os.path.dirname(os.path.abspath(py)) != here and not os.environ.get("JAMAI_LISTEN_REEXEC"):
         os.environ["JAMAI_LISTEN_REEXEC"] = "1"
         script = os.path.realpath(sys.argv[0])
         os.execv(py, [py, script] + sys.argv[1:])

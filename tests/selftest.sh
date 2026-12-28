@@ -16,6 +16,10 @@ set -uo pipefail
 
 ROOT="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
 KEEP=0; [ "${1:-}" = "--keep" ] && KEEP=1
+listen_test_python=python3
+if [ -n "${JAMAI_LISTEN_VENV:-}" ] && [ -x "$JAMAI_LISTEN_VENV/bin/python" ]; then
+  listen_test_python="$JAMAI_LISTEN_VENV/bin/python"
+fi
 T="$(mktemp -d "${TMPDIR:-/tmp}/jamai-selftest.XXXXXX")"
 PIDS=()
 cleanup() {
@@ -355,6 +359,20 @@ else
   check "jamai-paroles without its libraries says to run jamai listen-setup (exit 3)" bash -c "test $paroles_rc -eq 3 && grep -q 'jamai listen-setup' '$T/paroles.out'"
 fi
 
+echo "── Beat This! adapter (offline)"
+BJ="$ROOT/tests/beat_this_check.py"
+check "Beat This! CLI emits the click grid within 70 ms with a stub checkpoint" python3 "$BJ" beats "$T"
+check "chords-audio reads Beat This! --temps without changes" bash -c "jamai-chords-audio.py '$LW' --temps '$T/click-beats.json' --json-out '$T/beat-chords.json' >/dev/null && jq -e '.tempo_bpm == 120' '$T/beat-chords.json'"
+check "grille reads Beat This! --temps without changes" bash -c "jamai-grille.py '$T/harm.mid' --temps '$T/click-beats.json' --json-out '$T/beat-grille.json' >/dev/null && jq -e '.pouls_retenu == 0.5' '$T/beat-grille.json'"
+JAMAI_LISTEN_VENV="$T/no-venv" python3 -S "$ROOT/listen/jamai-beats.py" "$T/click.wav" > "$T/no-beats.out" 2>&1
+beat_rc=$?
+check "Beat This! without its libraries names jamai listen-setup (exit 3)" bash -c "test $beat_rc -eq 3 && grep -q 'jamai listen-setup' '$T/no-beats.out'"
+if "$listen_test_python" -c 'import pretty_midi, mido' >/dev/null 2>&1; then
+  check "quantize writes local bar tempos, key, meter, pickup and guarded notes" "$listen_test_python" "$BJ" quantize "$T"
+else
+  skip "quantize MIDI round trip needs the optional listen venv"
+fi
+
 echo "── composition folders (the Compositions page and the Studio read composition.json)"
 JC=jamai-composition
 mkdir -p "$T/compositions"
@@ -413,7 +431,7 @@ printf '%s\n' \
   '{"jsonrpc":"2.0","id":14,"method":"tools/call","params":{"name":"jamai_composition","arguments":{"folders":["'"$T/compositions/berceuse-pour-jericho"'"]}}}' \
   | jamai-mcp > "$T/mcp.out" 2> "$T/mcp.err"
 check "mcp answers initialize" bash -c "sed -n 1p '$T/mcp.out' | jq -e '.result.serverInfo.name == \"jamai-core\"'"
-check "mcp lists 24 tools including electro-house" jq -se '.[1].result.tools | length == 24 and any(.[]; .name == "jamai_stems")' "$T/mcp.out"
+check "mcp lists 25 tools including jamai_beats and jamai_stems" jq -se '.[1].result.tools | length == 25 and any(.[]; .name == "jamai_stems") and any(.[]; .name == "jamai_beats")' "$T/mcp.out"
 check "mcp lists the melodies" bash -c "sed -n 3p '$T/mcp.out' | jq -e '.result.isError == false and (.result.content[0].text | test(\"second-light\"))'"
 check "mcp names chords from a MIDI file" bash -c "sed -n 4p '$T/mcp.out' | jq -e '.result.isError == false'"
 check "mcp refuses an unknown tool" bash -c "sed -n 5p '$T/mcp.out' | jq -e '.error.code == -32601'"

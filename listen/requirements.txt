@@ -24,6 +24,13 @@ torch==2.6.0
 torchaudio==2.6.0
 demucs==4.1.0
 
+# Optional beat and downbeat inference, without DBN. See THIRD-PARTY.md.
+beat-this==1.1.0
+einops==0.8.2
+soxr==1.1.0
+rotary-embedding-torch==0.8.9
+tqdm==4.70.1
+
 # what basic-pitch 0.4.0 imports, without TensorFlow
 onnxruntime==1.32.0
 pretty_midi>=0.2.10
